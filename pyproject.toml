@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ptohub"
+version = "0.1.0"
+description = "A mountable PTO component ecosystem for LLM inference serving stacks"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "Apache-2.0"}
+authors = [{name = "PTO Component Hub contributors"}]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = []
+
+# Runtime environment for mounted components (not pip-installable, provided by the stack):
+#   CANN >= 9.1 (ships pypto), torch 2.10.0, torch-npu 2.10.0.post4, triton-ascend 3.2.2
+# See BASELINE.md for the pinned base trees and environment details.
+
+[project.scripts]
+pto-hub = "pto_hub.cli:main"
+
+[tool.setuptools]
+packages = ["pto_hub"]
+
+[tool.ruff]
+target-version = "py39"
+# components/ and kernels/ are measured artifacts of record: they are the exact
+# files the evidence was produced with, so they stay out of style enforcement.
+extend-exclude = ["components", "kernels", "stacks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

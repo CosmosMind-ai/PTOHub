@@ -1,0 +1,9 @@
+# Style enforcement covers the repo's own tooling only (pto_hub/, tests/,
+# benchmarks/, tools/). components/ and kernels/ are measured artifacts of
+# record and stay untouched (see pyproject.toml [tool.ruff]).
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.0
+    hooks:
+      - id: ruff
+        files: '^(pto_hub|tests|benchmarks|tools)/'
