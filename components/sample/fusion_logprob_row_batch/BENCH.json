@@ -1,0 +1,10 @@
+{
+ "name": "fusion_logprob_row_batch",
+ "pto_us": 192.7,
+ "cann_baseline_us": 308.4,
+ "speedup_vs_cann": 1.6,
+ "maxdiff": null,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-06 15:55:26",
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,10 @@
+{
+ "name": "sampler_topk_topp_fused_select_ext",
+ "pto_us": 283.5,
+ "cann_baseline_us": 485.9,
+ "speedup_vs_cann": 1.7139,
+ "maxdiff": 4.76837158203125e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

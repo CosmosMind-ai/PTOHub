@@ -1,0 +1,10 @@
+{
+ "name": "mla_value_output_bridge",
+ "pto_us": 459.7,
+ "cann_baseline_us": 487.8,
+ "speedup_vs_cann": 1.0611,
+ "maxdiff": 0.015625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

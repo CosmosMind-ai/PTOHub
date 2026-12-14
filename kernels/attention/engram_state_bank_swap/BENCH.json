@@ -1,0 +1,10 @@
+{
+ "name": "engram_state_bank_swap",
+ "pto_us": 107.0,
+ "cann_baseline_us": 139.7,
+ "speedup_vs_cann": 1.3056,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

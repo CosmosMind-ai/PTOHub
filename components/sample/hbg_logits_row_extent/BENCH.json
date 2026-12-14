@@ -1,0 +1,10 @@
+{
+ "name": "hbg_logits_row_extent",
+ "pto_us": 65.8,
+ "cann_baseline_us": 209.5,
+ "speedup_vs_cann": 3.18,
+ "maxdiff": 1.0728836059570312e-06,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:53",
+ "protocol": "docs/measurement.md"
+}

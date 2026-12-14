@@ -1,0 +1,10 @@
+{
+ "name": "hbg_replay_completion_split",
+ "pto_us": 201.1,
+ "cann_baseline_us": 213.1,
+ "speedup_vs_cann": 1.06,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:54",
+ "protocol": "docs/measurement.md"
+}

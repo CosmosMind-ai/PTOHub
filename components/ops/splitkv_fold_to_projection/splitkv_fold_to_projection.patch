@@ -1,0 +1,109 @@
+diff --git a/vllm_ascend/ops/splitkv_fold_to_projection.py b/vllm_ascend/ops/splitkv_fold_to_projection.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/ops/splitkv_fold_to_projection.py
+@@ -0,0 +1,102 @@
++"""PTO attach module for the FULL_DECODE_ONLY split-KV fold.
++
++The provided indexer.py excerpt only imports; the engram_gate.py excerpt is residual gating;
++neither calls the split-KV fold into the projection input, so this patch leaves both untouched.
++The real attach point must pass the same-ABI original path: FP32 partial [T,H,S,Dv] and natural-log
++FP32 LSE [T,H,S]; returns BF16 [T,H*Dv], excluding the projection GEMM.
++"""
++
++import torch
++from torch_npu import npu
++
++
++_BUCKETS = frozenset((6, 12, 24, 48, 96, 192))
++_HEADS, _SPLITS, _DV = 64, 16, 512
++_WIDTH = _HEADS * _DV
++_READY = {}
++
++
++def _make_kernel(tokens):
++    import pypto
++
++    rows = tokens * _HEADS
++    split_rows = rows * _SPLITS
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def fold_to_projection(
++        partial: pypto.Tensor((rows, _SPLITS, _DV), pypto.DT_FP32),
++        safe_lse: pypto.Tensor((rows, _SPLITS), pypto.DT_FP32),
++        live: pypto.Tensor((rows, 1), pypto.DT_FP32),
++        projection: pypto.Tensor((tokens, _WIDTH), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(32, 16)
++        prob = pypto.softmax(safe_lse, -1)
++        weight = pypto.mul(prob, live)
++
++        pypto.set_vec_tile_shapes(16, 256)
++        weighted = pypto.mul(
++            pypto.reshape(partial, [split_rows, _DV]),
++            pypto.reshape(weight, [split_rows, 1]),
++        )
++
++        pypto.set_vec_tile_shapes(1, 16, 256)
++        folded = pypto.sum(pypto.reshape(weighted, [rows, _SPLITS, _DV]), 1)
++
++        pypto.set_vec_tile_shapes(1, 256)
++        projection[:] = pypto.reshape(
++            pypto.cast(pypto.reshape(folded, [rows, _DV]), pypto.DT_BF16),
++            [tokens, _WIDTH],
++        )
++
++    return fold_to_projection
++
++
++def fold_or_fallback(original, partial, lse, *, full_decode_only):
++    """Warm up with same-tier eager calls; unwarmed tiers at capture time take the original path."""
++    if full_decode_only:
++        try:
++            result = _try_fold(partial, lse)
++        except Exception:
++            result = None
++        if result is not None:
++            return result
++    return original(partial, lse)
++
++
++def _try_fold(partial, lse):
++    if partial.ndim != 4:
++        return None
++    tokens = partial.shape[0]
++    if (
++        tokens not in _BUCKETS
++        or partial.shape[1:] != (_HEADS, _SPLITS, _DV)
++        or lse.shape != (tokens, _HEADS, _SPLITS)
++        or partial.dtype != torch.float32
++        or lse.dtype != torch.float32
++        or partial.device.type != "npu"
++        or lse.device != partial.device
++        or not partial.is_contiguous()
++        or not lse.is_contiguous()
++        or partial.requires_grad
++        or lse.requires_grad
++        or partial.device.index != npu.current_device()
++    ):
++        return None
++
++    key = (partial.device, tokens)
++    kernel = _READY.get(key)
++    cold = kernel is None
++    if cold:
++        if npu.is_current_stream_capturing():
++            return None
++        kernel = _make_kernel(tokens)
++
++    rows = tokens * _HEADS
++    values = partial.view(rows, _SPLITS, _DV)
++    logits = lse.view(rows, _SPLITS)
++    valid = logits.amax(dim=1, keepdim=True).ne(float("-inf"))
++    safe_lse = torch.where(valid, logits, 0.0)
++    live = valid.to(dtype=torch.float32)
++    projection = partial.new_empty((tokens, _WIDTH), dtype=torch.bfloat16)
++    kernel(values, safe_lse, live, projection)
++    if cold:
++        _READY[key] = kernel
++    return projection

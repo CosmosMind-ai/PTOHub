@@ -1,0 +1,63 @@
+diff --git a/vllm_ascend/platform.py b/vllm_ascend/platform.py
+--- a/vllm_ascend/platform.py
++++ b/vllm_ascend/platform.py
+@@ -192,7 +192,10 @@
+ 
+     @classmethod
+     def get_device_communicator_cls(cls) -> str:
+-        return "vllm_ascend.distributed.device_communicators.npu_communicator.NPUCommunicator"
++        return (
++            "vllm_ascend.distributed.device_communicators.hbg_collective_suffix_alias"
++            ".SuffixAliasNPUCommunicator"
++        )
+ 
+     @classmethod
+     def get_static_graph_wrapper_cls(cls) -> str:
+diff --git a/vllm_ascend/distributed/device_communicators/hbg_collective_suffix_alias.py b/vllm_ascend/distributed/device_communicators/hbg_collective_suffix_alias.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/distributed/device_communicators/hbg_collective_suffix_alias.py
+@@ -0,0 +1,43 @@
++import torch
++import torch.distributed as dist
++from vllm.distributed.device_communicators.base_device_communicator import DeviceCommunicatorBase
++
++from vllm_ascend.distributed.device_communicators.npu_communicator import NPUCommunicator
++
++
++class SuffixAliasNPUCommunicator(NPUCommunicator):
++    """Return a view of the rank-major gather buffer for single-row decode.
++
++    With one row per rank, rank-major HCCL output is already in hidden-axis
++    concatenation order. Multi-row batches still use the stock layout path.
++    """
++
++    def all_gather(self, input_: torch.Tensor, dim: int = -1) -> torch.Tensor:
++        fallback = super().all_gather
++        if (
++            NPUCommunicator.all_gather is not DeviceCommunicatorBase.all_gather
++            or dim not in (-1, 1)
++            or self.world_size not in (2, 4)
++            or input_.ndim != 2
++            or input_.shape[0] != 1
++            or input_.shape[1] == 0
++            or input_.device.type != "npu"
++            or input_.dtype != torch.bfloat16
++            or not input_.is_contiguous()
++        ):
++            return fallback(input_, dim)
++
++        try:
++            group = self.device_group
++            if group is None:
++                gathered = None
++            else:
++                gathered = input_.new_empty((self.world_size, input_.shape[1]))
++                result = gathered.view(1, self.world_size * input_.shape[1])
++        except (AttributeError, NotImplementedError, RuntimeError):
++            return fallback(input_, dim)
++
++        if gathered is None:
++            return fallback(input_, dim)
++        dist.all_gather_into_tensor(gathered, input_, group=group)
++        return result

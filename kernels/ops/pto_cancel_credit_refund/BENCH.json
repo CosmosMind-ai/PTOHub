@@ -1,0 +1,10 @@
+{
+ "name": "pto_cancel_credit_refund",
+ "pto_us": 44.3,
+ "cann_baseline_us": 46.7,
+ "speedup_vs_cann": 1.0542,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

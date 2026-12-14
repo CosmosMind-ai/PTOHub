@@ -1,0 +1,10 @@
+{
+ "name": "prompt_duplicate_prefill_join",
+ "pto_us": 48.8,
+ "cann_baseline_us": 71.2,
+ "speedup_vs_cann": 1.459,
+ "maxdiff": 0.0078125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,10 @@
+{
+ "name": "sampler_survivor_logprob",
+ "pto_us": 81.7,
+ "cann_baseline_us": 98.5,
+ "speedup_vs_cann": 1.2056,
+ "maxdiff": 1.9073486328125e-06,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

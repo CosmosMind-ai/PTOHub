@@ -1,0 +1,10 @@
+{
+ "name": "hbg_mla_q_latent_fork_join",
+ "pto_us": 60.8,
+ "cann_baseline_us": 65.2,
+ "speedup_vs_cann": 1.0724,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

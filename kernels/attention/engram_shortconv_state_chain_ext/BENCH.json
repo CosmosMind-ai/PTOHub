@@ -1,0 +1,10 @@
+{
+ "name": "engram_shortconv_state_chain_ext",
+ "pto_us": 93.0,
+ "cann_baseline_us": 98.4,
+ "speedup_vs_cann": 1.0581,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

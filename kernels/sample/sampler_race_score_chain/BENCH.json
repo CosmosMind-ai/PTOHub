@@ -1,0 +1,10 @@
+{
+ "name": "sampler_race_score_chain",
+ "pto_us": 425.8,
+ "cann_baseline_us": 585.7,
+ "speedup_vs_cann": 1.3755,
+ "maxdiff": 3.8265866919573455e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

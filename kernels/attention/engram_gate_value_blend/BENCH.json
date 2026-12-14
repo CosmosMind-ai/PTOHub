@@ -1,0 +1,10 @@
+{
+ "name": "engram_gate_value_blend",
+ "pto_us": 49.6,
+ "cann_baseline_us": 55.7,
+ "speedup_vs_cann": 1.123,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

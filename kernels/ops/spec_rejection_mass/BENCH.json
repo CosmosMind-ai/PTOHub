@@ -1,0 +1,10 @@
+{
+ "name": "spec_rejection_mass",
+ "pto_us": 55.4,
+ "cann_baseline_us": 90.5,
+ "speedup_vs_cann": 1.6336,
+ "maxdiff": 5.960464477539063e-08,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

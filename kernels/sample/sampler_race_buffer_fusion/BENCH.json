@@ -1,0 +1,10 @@
+{
+ "name": "sampler_race_buffer_fusion",
+ "pto_us": 410.5,
+ "cann_baseline_us": 539.2,
+ "speedup_vs_cann": 1.3135,
+ "maxdiff": 6.795935973968881e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

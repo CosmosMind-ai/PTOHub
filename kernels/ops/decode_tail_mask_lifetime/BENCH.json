@@ -1,0 +1,10 @@
+{
+ "name": "decode_tail_mask_lifetime",
+ "pto_us": 364.4,
+ "cann_baseline_us": 1039.0,
+ "speedup_vs_cann": 2.8513,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

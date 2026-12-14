@@ -1,0 +1,59 @@
+diff --git a/vllm_ascend/compilation/acl_graph.py b/vllm_ascend/compilation/acl_graph.py
+--- a/vllm_ascend/compilation/acl_graph.py
++++ b/vllm_ascend/compilation/acl_graph.py
+@@ -336,11 +336,32 @@
+     )
+ 
+ 
++def _replace_graph_workspace(
++    workspaces: dict[int, torch.Tensor], num_tokens: int, workspace: torch.Tensor
++) -> None:
++    """Let the allocator retire the old workspace after current-stream work."""
++    previous = workspaces.get(num_tokens)
++    if previous is not None and previous is workspace:
++        return
++
++    try:
++        if previous is not None and previous.device.type == "npu":
++            stream = torch.npu.current_stream()
++            if (
++                stream.device == previous.device
++                and not torch.npu.is_current_stream_capturing()
++            ):
++                previous.record_stream(stream)
++    except Exception:
++        pass
++    workspaces[num_tokens] = workspace
++
++
+ def update_graph_params_workspaces(num_tokens: int, workspace: torch.Tensor):
+     global _graph_params
+     if _graph_params is not None:
+-        _graph_params.workspaces[num_tokens] = workspace
++        _replace_graph_workspace(_graph_params.workspaces, num_tokens, workspace)
+ 
+ 
+ def get_graph_params():
+     return _graph_params
+@@ -364,8 +385,8 @@
+ def update_draft_graph_params_workspaces(num_tokens: int, workspace: Any):
+     global _draft_graph_params
+     if _draft_graph_params is not None:
+-        _draft_graph_params.workspaces[num_tokens] = workspace
++        _replace_graph_workspace(_draft_graph_params.workspaces, num_tokens, workspace)
+ 
+ 
+ def get_draft_graph_params():
+     return _draft_graph_params
+@@ -389,8 +410,10 @@
+ def update_draft_graph_prefill_params_workspaces(num_tokens: int, workspace: Any):
+     global _draft_graph_prefill_params
+     if _draft_graph_prefill_params is not None:
+-        _draft_graph_prefill_params.workspaces[num_tokens] = workspace
++        _replace_graph_workspace(
++            _draft_graph_prefill_params.workspaces, num_tokens, workspace
++        )
+ 
+ 
+ def get_draft_graph_prefill_params():
+     return _draft_graph_prefill_params

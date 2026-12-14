@@ -1,0 +1,10 @@
+{
+ "name": "hbg_logits_consumer_prune",
+ "pto_us": 7.9,
+ "cann_baseline_us": 41.7,
+ "speedup_vs_cann": 5.28,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:56",
+ "protocol": "docs/measurement.md"
+}

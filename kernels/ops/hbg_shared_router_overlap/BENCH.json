@@ -1,0 +1,10 @@
+{
+ "name": "hbg_shared_router_overlap",
+ "pto_us": 221.7,
+ "cann_baseline_us": 288.7,
+ "speedup_vs_cann": 1.3022,
+ "maxdiff": 0.0078125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

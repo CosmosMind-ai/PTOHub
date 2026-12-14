@@ -1,0 +1,10 @@
+{
+ "name": "spec_proposer_active_cohort",
+ "pto_us": 43.0,
+ "cann_baseline_us": 54.3,
+ "speedup_vs_cann": 1.2628,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

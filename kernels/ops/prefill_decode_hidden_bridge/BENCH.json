@@ -1,0 +1,10 @@
+{
+ "name": "prefill_decode_hidden_bridge",
+ "pto_us": 40.1,
+ "cann_baseline_us": 56.2,
+ "speedup_vs_cann": 1.4015,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

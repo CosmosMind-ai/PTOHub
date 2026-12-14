@@ -1,0 +1,10 @@
+{
+ "name": "moe_local_weighted_fold",
+ "pto_us": 50.1,
+ "cann_baseline_us": 56.5,
+ "speedup_vs_cann": 1.1277,
+ "maxdiff": 0.000244140625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

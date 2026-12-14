@@ -1,0 +1,10 @@
+{
+ "name": "expert_count_to_wire_offsets",
+ "pto_us": 42.6,
+ "cann_baseline_us": 54.3,
+ "speedup_vs_cann": 1.2746,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

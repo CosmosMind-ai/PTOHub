@@ -1,0 +1,10 @@
+{
+ "name": "engram_residual_owner_bind",
+ "pto_us": 87.7,
+ "cann_baseline_us": 94.7,
+ "speedup_vs_cann": 1.0798,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

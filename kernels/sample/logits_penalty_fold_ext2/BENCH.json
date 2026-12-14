@@ -1,0 +1,10 @@
+{
+ "name": "logits_penalty_fold_ext2",
+ "pto_us": 325.5,
+ "cann_baseline_us": 484.9,
+ "speedup_vs_cann": 1.4897,
+ "maxdiff": 3.814697265625e-06,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

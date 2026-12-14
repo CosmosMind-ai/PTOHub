@@ -1,0 +1,10 @@
+{
+ "name": "mla_split_merge_projection_feed",
+ "pto_us": 58.8,
+ "cann_baseline_us": 84.4,
+ "speedup_vs_cann": 1.4354,
+ "maxdiff": 0.000668449210934341,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

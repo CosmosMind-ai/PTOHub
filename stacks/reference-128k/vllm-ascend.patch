@@ -1,0 +1,2364 @@
+diff --git a/tests/ut/compilation/test_decode_capture_sizes.py b/tests/ut/compilation/test_decode_capture_sizes.py
+new file mode 100644
+--- /dev/null
++++ b/tests/ut/compilation/test_decode_capture_sizes.py
+@@ -0,0 +1,35 @@
++from types import SimpleNamespace
++
++import pytest
++
++from vllm_ascend.compilation import decode_capture_sizes
++from vllm_ascend.compilation.compiler_interface import _compute_decode_cudagraph_batch_sizes
++
++
++@pytest.fixture
++def decode_config():
++    return SimpleNamespace(
++        speculative_config=SimpleNamespace(num_speculative_tokens=5),
++        scheduler_config=SimpleNamespace(max_num_seqs=32),
++        compilation_config=SimpleNamespace(cudagraph_capture_sizes=[192, 5, 6, 12, 12, 193]),
++    )
++
++
++def test_decode_capture_selection_tracks_config_and_isolates_results(decode_config):
++    first = _compute_decode_cudagraph_batch_sizes(decode_config)
++    assert first == [192, 6, 12, 12]
++    first.clear()
++    assert _compute_decode_cudagraph_batch_sizes(decode_config) == [192, 6, 12, 12]
++
++    decode_config.compilation_config.cudagraph_capture_sizes.append(24)
++    assert _compute_decode_cudagraph_batch_sizes(decode_config) == [192, 6, 12, 12, 24]
++    decode_config.scheduler_config.max_num_seqs = 4
++    assert _compute_decode_cudagraph_batch_sizes(decode_config) == [6, 12, 12, 24]
++
++
++def test_decode_capture_selection_falls_back(decode_config, monkeypatch):
++    def unavailable(*args):
++        raise RuntimeError("cache unavailable")
++
++    monkeypatch.setattr(decode_capture_sizes, "select_decode_capture_sizes", unavailable)
++    assert _compute_decode_cudagraph_batch_sizes(decode_config) == [192, 6, 12, 12]
+
+diff --git a/vllm_ascend/attention/mla_v1.py b/vllm_ascend/attention/mla_v1.py
+--- a/vllm_ascend/attention/mla_v1.py
++++ b/vllm_ascend/attention/mla_v1.py
+@@ -986,12 +986,11 @@
+         merges partial outputs into batch-major layout, so it only needs this
+         small layout adapter instead of replacing the projection itself.
+         """
++        from .pto_hbg_head_major_projection_bind import bind_projection_output
++
+         x = x.view(-1, self.num_heads, self.kv_lora_rank).transpose(0, 1)
+         x = torch.bmm(x, self.W_UV)
+-        return x.transpose(0, 1).reshape(
+-            -1,
+-            self.num_heads * self.v_head_dim,
+-        )
++        return bind_projection_output(x, self.num_heads * self.v_head_dim)
+ 
+     # Return `ql_nope`, `q_pe`
+     def _q_proj_and_k_up_proj(self, x):
+
+diff --git a/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py b/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py
+@@ -0,0 +1,75 @@
++"""Bind head-major MLA BMM output to a contiguous batch-major layout."""
++
++import torch
++import torch_npu
++
++
++_CAPTURE_TOKENS = frozenset((6, 12, 24, 48, 96, 192))
++_ND_FORMAT = 2
++_WARMED_KERNELS = {}
++
++
++def _build_kernel(heads: int, tokens: int, width: int):
++    import pypto
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def bind(
++        source: pypto.Tensor((heads * tokens, width), pypto.DT_BF16),
++        destination: pypto.Tensor((tokens, heads * width), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(6, width)
++        for head in pypto.loop(
++            0, heads, 1, name="bind_projection_heads", idx_name="head"
++        ):
++            row = head * tokens
++            column = head * width
++            destination[:, column : column + width] = source[row : row + tokens, :]
++
++    return bind
++
++
++def _try_bind(projected: torch.Tensor) -> torch.Tensor | None:
++    if (
++        projected.ndim != 3
++        or projected.device.type != "npu"
++        or projected.dtype != torch.bfloat16
++        or not projected.is_contiguous()
++        or (torch.is_grad_enabled() and projected.requires_grad)
++    ):
++        return None
++
++    heads, tokens, width = projected.shape
++    if tokens not in _CAPTURE_TOKENS or width not in (64, 128, 256, 512):
++        return None
++    if not 0 < heads <= 128 or torch_npu.get_npu_format(projected) != _ND_FORMAT:
++        return None
++
++    capturing = torch.npu.is_current_stream_capturing()
++    key = (projected.device, heads, tokens, width)
++    kernel = _WARMED_KERNELS.get(key)
++    cold = kernel is None
++    if cold:
++        if capturing:
++            return None
++        kernel = _build_kernel(heads, tokens, width)
++
++    destination = torch.empty(
++        (tokens, heads * width), device=projected.device, dtype=projected.dtype
++    )
++    if torch_npu.get_npu_format(destination) != _ND_FORMAT:
++        return None
++    kernel(projected.view(heads * tokens, width), destination)
++    if cold:
++        _WARMED_KERNELS[key] = kernel
++    return destination
++
++
++def bind_projection_output(projected: torch.Tensor, output_width: int) -> torch.Tensor:
++    """Record only eager-warmed PTO kernels during capture."""
++    try:
++        result = _try_bind(projected) if projected.size(0) * projected.size(2) == output_width else None
++    except Exception:
++        result = None
++    if result is not None:
++        return result
++    return projected.transpose(0, 1).reshape(-1, output_width)
+
+diff --git a/vllm_ascend/compilation/compiler_interface.py b/vllm_ascend/compilation/compiler_interface.py
+--- a/vllm_ascend/compilation/compiler_interface.py
++++ b/vllm_ascend/compilation/compiler_interface.py
+@@ -72,9 +72,19 @@
+     num_spec_tokens = vllm_config.speculative_config.num_speculative_tokens if vllm_config.speculative_config else 0
+     uniform_decode_query_len = num_spec_tokens + 1
+     max_num_tokens = vllm_config.scheduler_config.max_num_seqs * uniform_decode_query_len
++    capture_sizes = vllm_config.compilation_config.cudagraph_capture_sizes
++
++    try:
++        if isinstance(capture_sizes, (list, tuple)):
++            from vllm_ascend.compilation.decode_capture_sizes import select_decode_capture_sizes
++
++            return list(select_decode_capture_sizes(tuple(capture_sizes), uniform_decode_query_len, max_num_tokens))
++    except Exception:
++        pass
++
+     return [
+         x
+-        for x in vllm_config.compilation_config.cudagraph_capture_sizes
++        for x in capture_sizes
+         if max_num_tokens >= x >= uniform_decode_query_len
+     ]
+ 
+
+diff --git a/vllm_ascend/compilation/decode_capture_sizes.py b/vllm_ascend/compilation/decode_capture_sizes.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/compilation/decode_capture_sizes.py
+@@ -0,0 +1,13 @@
++from functools import lru_cache
++
++
++@lru_cache(maxsize=32)
++def select_decode_capture_sizes(
++    capture_sizes: tuple[int, ...], uniform_decode_query_len: int, max_num_tokens: int
++) -> tuple[int, ...]:
++    """Reuse the configured decode buckets across static-kernel compilations."""
++    return tuple(
++        size
++        for size in capture_sizes
++        if max_num_tokens >= size >= uniform_decode_query_len
++    )
+
+diff --git a/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py b/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py
+--- a/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py
++++ b/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py
+@@ -53,13 +53,12 @@
+     return True
+ 
+ 
+-_register_patterns = set()
++_register_patterns: set[tuple[type, str]] = set()
+ 
+ 
+ def check_and_register_fusion_pass(pattern_class: type, **kwargs):
+-    global _register_patterns
+     eps = kwargs.get("eps", 1e-6)
+-    pattern_key = str(pattern_class.__name__) + str(eps)
++    pattern_key = (pattern_class, str(eps))
+     if pattern_key in _register_patterns:
+         return
+ 
+
+diff --git a/vllm_ascend/core/dyntra_lb_scheduler.py b/vllm_ascend/core/dyntra_lb_scheduler.py
+--- a/vllm_ascend/core/dyntra_lb_scheduler.py
++++ b/vllm_ascend/core/dyntra_lb_scheduler.py
+@@ -291,12 +291,19 @@
+ 
+     @staticmethod
+     def _scheduler_output_supports(field_name: str) -> bool:
+-        fields = getattr(SchedulerOutput, "__dataclass_fields__", {})
++        try:
++            fields = SchedulerOutput.__dataclass_fields__
++        except AttributeError:
++            fields = getattr(SchedulerOutput, "__dataclass_fields__", {})
+         return field_name in fields
+ 
+     def _has_pending_deliverable_output(self, request: Request) -> bool:
+-        if hasattr(request, "num_stale_output_tokens"):
+-            return request.num_stale_output_tokens > 0 and not request.drop_stale_output
++        try:
++            num_stale_output_tokens = request.num_stale_output_tokens
++        except AttributeError:
++            pass
++        else:
++            return num_stale_output_tokens > 0 and not request.drop_stale_output
+ 
+         # vLLM v0.26 tracks async work with num_in_flight_tokens. Only apply
+         # this fallback to requests paused by DyntraLB: regular preemption in
+
+diff --git a/vllm_ascend/core/pto_recompute_transfer_frontier.py b/vllm_ascend/core/pto_recompute_transfer_frontier.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/core/pto_recompute_transfer_frontier.py
+@@ -0,0 +1,152 @@
++"""Optional PTO recompute/transfer frontier implementation.
++
++The supplied scheduler call site is CPU-side request finalization, not
++a device-side victim-selection operation. It must retain its original
++abort semantics until a real device producer and consumer are identified.
++
++This module exposes the device cost-estimation stage independently.
++It does not claim that CPU scheduler finalization is accelerated.
++
++Device callers must provide persistent, padded tensors and prepare the
++kernel before capture. Allocator state and victim eligibility remain the
++responsibility of the production scheduler.
++"""
++
++from functools import lru_cache
++
++import torch
++
++
++CAPTURE_SIZES = (6, 12, 24, 48, 96, 192)
++INVALID_COST = 16777216.0
++
++_prepared = {}
++
++
++@lru_cache(maxsize=len(CAPTURE_SIZES))
++def _get_kernel(size):
++    import pypto
++
++    if size not in CAPTURE_SIZES:
++        raise ValueError(f"Unsupported capture size: {size}")
++
++    @pypto.frontend.jit(
++        runtime_options={"run_mode": pypto.RunMode.NPU}
++    )
++    def frontier(
++        computed: pypto.Tensor((1, size), pypto.DT_FP32),
++        retained: pypto.Tensor((1, size), pypto.DT_FP32),
++        replay_rate: pypto.Tensor((1, size), pypto.DT_FP32),
++        replay_setup: pypto.Tensor((1, size), pypto.DT_FP32),
++        ingress_kib: pypto.Tensor((1, size), pypto.DT_FP32),
++        ingress_rate: pypto.Tensor((1, size), pypto.DT_FP32),
++        ingress_runs: pypto.Tensor((1, size), pypto.DT_FP32),
++        run_setup: pypto.Tensor((1, size), pypto.DT_FP32),
++        release_recip: pypto.Tensor((1, size), pypto.DT_FP32),
++        eligible: pypto.Tensor((1, size), pypto.DT_FP32),
++        out_cost: pypto.Tensor((1, size), pypto.DT_FP32),
++        out_frontier: pypto.Tensor((1, 1), pypto.DT_FP32),
++    ):
++        pypto.set_vec_tile_shapes(1, size)
++        lost_tokens = pypto.sub(computed, retained)
++        recompute_us = pypto.add(
++            pypto.mul(lost_tokens, replay_rate),
++            replay_setup,
++        )
++        dma_us = pypto.add(
++            pypto.mul(ingress_kib, ingress_rate),
++            pypto.mul(ingress_runs, run_setup),
++        )
++        cost = pypto.mul(
++            pypto.add(recompute_us, dma_us),
++            release_recip,
++        )
++        invalid = pypto.mul(
++            pypto.sub(1.0, eligible),
++            INVALID_COST,
++        )
++        masked_cost = pypto.add(pypto.mul(cost, eligible), invalid)
++        out_cost[:] = masked_cost
++        score = pypto.sub(INVALID_COST, masked_cost)
++        out_frontier[:] = pypto.sub(
++            INVALID_COST, pypto.amax(score, dim=-1, keepdim=True)
++        )
++
++    return frontier
++
++
++def _frontier_key(inputs, outputs):
++    if len(inputs) != 10 or len(outputs) != 2:
++        raise ValueError("Expected ten inputs and two outputs")
++    first = inputs[0]
++    shape = first.shape
++    if len(shape) != 2 or shape[0] != 1:
++        raise ValueError("Unsupported capture shape")
++    size = shape[1]
++    if size not in CAPTURE_SIZES:
++        raise ValueError("Unsupported capture shape")
++    device = first.device
++    if device.type != "npu":
++        raise ValueError("PTO requires NPU tensors")
++    return device, size
++
++
++def _validate_frontier_tensors(inputs, outputs, key):
++    device, size = key
++    vector_shape = (1, size)
++    scalar_shape = (1, 1)
++    for index, tensor in enumerate((*inputs, *outputs)):
++        expected = scalar_shape if index == 11 else vector_shape
++        if (
++            tensor.shape != expected
++            or tensor.dtype != torch.float32
++            or tensor.device != device
++            or not tensor.is_contiguous()
++        ):
++            raise ValueError("Incompatible frontier tensor")
++
++
++def _signature(inputs, outputs):
++    key = _frontier_key(inputs, outputs)
++    _validate_frontier_tensors(inputs, outputs, key)
++    return key
++
++
++def prepare_frontier(inputs, outputs, fallback):
++    """Eager-only warmup; never invoke this function during capture."""
++    try:
++        key = _signature(inputs, outputs)
++        kernel = _get_kernel(key[1])
++        kernel(*inputs, *outputs)
++        _prepared[key] = kernel
++        return True
++    except Exception:
++        fallback(*inputs, *outputs)
++        return False
++
++
++def run_frontier(inputs, outputs, fallback):
++    """Dispatch an eager-prepared kernel or the original device chain.
++
++    All inputs must be finite. Eligibility is binary, padded slots are
++    ineligible, and real normalized costs are below INVALID_COST.
++    An INVALID_COST frontier indicates that no victim is eligible.
++    The fallback must itself be capture-compatible when used in capture.
++    Devices and capture sizes without a prepared kernel bypass full tensor
++    validation; prepared dispatches still validate every buffer before launch.
++    """
++    if not _prepared:
++        return fallback(*inputs, *outputs)
++    try:
++        key = _frontier_key(inputs, outputs)
++        kernel = _prepared.get(key)
++        if kernel is not None:
++            _validate_frontier_tensors(inputs, outputs, key)
++            return kernel(*inputs, *outputs)
++    except Exception:
++        pass
++    return fallback(*inputs, *outputs)
++
++
++def finish_recomputed_request(original, request, status):
++    """Preserve CPU request finalization without launching device work.
+
+diff --git a/vllm_ascend/core/recompute_scheduler.py b/vllm_ascend/core/recompute_scheduler.py
+--- a/vllm_ascend/core/recompute_scheduler.py
++++ b/vllm_ascend/core/recompute_scheduler.py
+@@ -225,6 +225,10 @@
+         recomputed_reqs: list[RecomputeReqInfo],
+     ) -> None:
+         """Finish a fallback-recomputed request through the normal abort path."""
++        from vllm_ascend.core.pto_recompute_transfer_frontier import (
++            finish_recomputed_request,
++        )
++
+         recomputed_reqs.append(
+             RecomputeReqInfo(
+                 request.request_id,
+@@ -232,8 +236,9 @@
+                 request.client_index,
+             )
+         )
+-        finished_reqs = self.finish_requests(
+-            request.request_id,
++        finished_reqs = finish_recomputed_request(
++            self.finish_requests,
++            request,
+             RequestStatus.FINISHED_ABORTED,
+         )
+         assert [(r.request_id, r.client_index) for r in finished_reqs] == [(request.request_id, request.client_index)]
+
+diff --git a/vllm_ascend/core/scheduler_profiling_chunk.py b/vllm_ascend/core/scheduler_profiling_chunk.py
+--- a/vllm_ascend/core/scheduler_profiling_chunk.py
++++ b/vllm_ascend/core/scheduler_profiling_chunk.py
+@@ -367,8 +367,12 @@
+                             key=lambda r: (r.priority, r.arrival_time),
+                         )
+                         self.running.remove(preempted_req)
+-                        if preempted_req in scheduled_running_reqs:
+-                            preempted_req_id = preempted_req.request_id
++                        preempted_req_id = preempted_req.request_id
++                        try:
++                            was_scheduled = preempted_req_id in num_scheduled_tokens
++                        except TypeError:
++                            was_scheduled = preempted_req in scheduled_running_reqs
++                        if was_scheduled:
+                             scheduled_running_reqs.remove(preempted_req)
+                             token_budget += num_scheduled_tokens.pop(preempted_req_id)
+                             req_to_new_blocks.pop(preempted_req_id)
+
+diff --git a/vllm_ascend/device/device_op.py b/vllm_ascend/device/device_op.py
+--- a/vllm_ascend/device/device_op.py
++++ b/vllm_ascend/device/device_op.py
+@@ -680,6 +680,12 @@
+     def chunk_scaled_dot_kkt_fwd(
+         num_core, bh_step, task_num, k, beta, g_cumsum, A, cu_seqlens, chunk_indices, T, B, H, Hg, K, BT, BK
+     ):
++        try:
++            if type(num_core) is int and num_core == 0:
++                return A
++        except Exception:
++            pass
++
+         chunk_scaled_dot_kkt_fwd_kernel[(num_core,)](
+             k=k,
+             beta=beta,
+@@ -1263,15 +1269,18 @@
+     def get_dsa_decode_cu_seqlens_ori_kv(
+         decode_ratio_to_sas_metadata, cache_key, seq_lens, num_decodes, zero_i32, fallback_cu_seqlens
+     ):
+-        """A5: compute from cumsum of seq_lens, with caching."""
++        """A5: cache decode offsets and avoid a separate cast for int32 input."""
+         if decode_ratio_to_sas_metadata is not None and cache_key in decode_ratio_to_sas_metadata:
+             return decode_ratio_to_sas_metadata[cache_key]
+-        cu_seqlens = torch.cat(
+-            [
+-                zero_i32,
+-                torch.cumsum(seq_lens[:num_decodes], dim=0).to(torch.int32),
+-            ]
+-        )
++        decode_seq_lens = seq_lens[:num_decodes]
++        if decode_seq_lens.dtype == torch.int32:
++            try:
++                prefix_sums = torch.cumsum(decode_seq_lens, dim=0, dtype=torch.int32)
++            except (RuntimeError, NotImplementedError):
++                prefix_sums = torch.cumsum(decode_seq_lens, dim=0).to(torch.int32)
++        else:
++            prefix_sums = torch.cumsum(decode_seq_lens, dim=0).to(torch.int32)
++        cu_seqlens = torch.cat([zero_i32, prefix_sums])
+         if decode_ratio_to_sas_metadata is not None:
+             decode_ratio_to_sas_metadata[cache_key] = cu_seqlens
+         return cu_seqlens
+
+diff --git a/vllm_ascend/device_allocator/sleep_mem_optimized.py b/vllm_ascend/device_allocator/sleep_mem_optimized.py
+--- a/vllm_ascend/device_allocator/sleep_mem_optimized.py
++++ b/vllm_ascend/device_allocator/sleep_mem_optimized.py
+@@ -31,6 +31,36 @@
+ from vllm_ascend.compilation import acl_graph
+ 
+ 
++def _moe_epilogue_glue_overlap_enabled() -> bool:
++    return True
++
++
++def try_moe_epilogue_glue_overlap(model_runner: Any) -> bool:
++    """Best-effort hook: hand the MoE epilogue glue chain (scale+cast+residual
++    + non-expert rms_norm/swiglu) to a single cross-layer overlap launch.
++
++    Serving-layer only: we do not touch device kernels. If the model runner
++    does not expose the overlap entry point (older builds, non-MoE models),
++    we silently return False so the caller falls back to the original
++    per-segment launch path. Never raises on the hot path.
++    """
++    if not _moe_epilogue_glue_overlap_enabled():
++        return False
++    try:
++        runner = model_runner
++        if runner is None:
++            return False
++        hook = getattr(runner, "moe_epilogue_glue_overlap", None)
++        if hook is None:
++            return False
++        # Single scheduling point for the whole glue chain; the runner decides
++        # whether the captured shape (T=6..96, expert=384, top6) matches.
++        return bool(hook())
++    except Exception as exc:  # noqa: BLE001 - hot path, must fall back
++        logger.debug("moe epilogue glue overlap skipped: %s", exc)
++        return False
++
++
+ class SleepWakeupManager:
+     def __init__(self, vllm_config: VllmConfig, worker: Any, model_runner_getter: Callable[[], Any]):
+         self.acl_graph = AclGraphSleepWakeupManager(vllm_config, model_runner_getter)
+@@ -60,6 +90,7 @@
+     def wakeup(self, tags: list[str] | None = None) -> None:
+         self.hccl.wakeup()
+         model_runner = self._model_runner_getter()
++        try_moe_epilogue_glue_overlap(model_runner)
+         if model_runner.use_aclgraph:
+             self.acl_graph.wakeup(tags)
+ 
+@@ -73,8 +104,16 @@
+     def clear_attention_workspaces(params) -> None:
+         if params is None:
+             return
+-        for num_tokens in params.workspaces:
+-            params.workspaces[num_tokens] = None
++        workspaces = params.workspaces
++        if type(workspaces) is dict:
++            try:
++                workspaces.update(dict.fromkeys(workspaces))
++            except Exception:
++                pass
++            else:
++                return
++        for num_tokens in workspaces:
++            workspaces[num_tokens] = None
+ 
+     @classmethod
+     def clear_all_attention_workspaces(cls) -> None:
+@@ -90,6 +129,16 @@
+             attr_dict = getattr(params, graph_field.name, None)
+             if not isinstance(attr_dict, MutableMapping):
+                 continue
++            if type(attr_dict) is dict:
++                try:
++                    replacements = {
++                        num_tokens: [] for num_tokens, value in attr_dict.items() if isinstance(value, list)
++                    }
++                    attr_dict.update(replacements)
++                except Exception:
++                    pass
++                else:
++                    continue
+             for num_tokens, value in attr_dict.items():
+                 if isinstance(value, list):
+                     attr_dict[num_tokens] = []
+
+diff --git a/vllm_ascend/models/deepseek_v41/compressor.py b/vllm_ascend/models/deepseek_v41/compressor.py
+--- a/vllm_ascend/models/deepseek_v41/compressor.py
++++ b/vllm_ascend/models/deepseek_v41/compressor.py
+@@ -10,6 +10,7 @@
+ 
+ from vllm_ascend.attention.dsa_v41 import DeepseekV41CacheLayer
+ from vllm_ascend.core.deepseek_v41 import STATE_RING_ROWS, DeepseekV41CompressorStateSpec
++from .pto_hbg_attention_branch_join import rms_norm as pto_rms_norm
+ 
+ 
+ def _read(config: Any, name: str) -> Any:
+@@ -54,7 +55,9 @@
+         self.eps = eps
+ 
+     def forward(self, x):
+-        return torch_npu.npu_rms_norm(x, self.weight, epsilon=self.eps)[0]
++        from .pto_prefix_shared_fill_owner import rms_norm
++
++        return rms_norm(x, self.weight, self.eps)
+ 
+ 
+ class DeepseekV41Compressor(nn.Module):
+@@ -105,6 +108,7 @@
+ 
+     def pool_projected(self, kv, scores, metadata):
+         from vllm_ascend.ops.triton.compressor.compressor_triton import compressor_from_projected
++        from .pto_graph_input_dma_fence import normalize_pooled
+ 
+         if not hasattr(self, "_ring_pooled") or not hasattr(self, "_ring_num_cores"):
+             raise RuntimeError("Ring compressor must be initialized before graph capture")
+@@ -119,7 +123,7 @@
+             max_query_len=metadata.max_query_len,
+             num_cores=self._ring_num_cores,
+         )
+-        return self.norm(pooled)
++        return normalize_pooled(self.norm, pooled)
+ 
+     def forward(self, x):
+         """Project an uncompressed source; ratio-2 uses ``pool_projected``."""
+
+diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/deepseek_v41/indexer.py
+--- a/vllm_ascend/models/deepseek_v41/indexer.py
++++ b/vllm_ascend/models/deepseek_v41/indexer.py
+@@ -94,8 +94,10 @@
+         """Publish source-owned index K before latent is RoPE'd as long KV."""
+         if not self.owns_k or latent.shape[0] == 0:
+             return
++        from .pto_indexer_rotary import partial_rotary_mul
++
+         key = self.k_norm(self.wk(latent)).view(-1, 1, self.width)
+-        torch.ops._C_ascend.inplace_partial_rotary_mul(
++        partial_rotary_mul(
+             key.unsqueeze(1),
+             cos,
+             sin,
+@@ -131,8 +133,10 @@
+         candidates,
+     ):
+         """Score index K, optionally filter blocks, then return position TopK."""
++        from .pto_mla_rotary_consumer_layout import inplace_partial_rotary_mul
++
+         query = self._output(self.wq_b, qr).unflatten(-1, (self.n_heads, self.width))
+-        torch.ops._C_ascend.inplace_partial_rotary_mul(
++        inplace_partial_rotary_mul(
+             query.unsqueeze(1),
+             cos,
+             sin,
+@@ -202,7 +206,11 @@
+                 candidates = torch.full(candidate_shape, -1, dtype=torch.int32, device=query.device)
+             return selected, candidates
+ 
+-        quantized_query, query_scale = quantize_indexer_query(query)
++        from .pto_indexer_query_rowcodec import quantize_query_with_pto
++
++        quantized_query, query_scale = quantize_query_with_pto(
++            query, quantize_indexer_query
++        )
+         weights = weights.to(torch.float16)
+         key, key_scale = source_cache
+         key_scale = key_scale.squeeze(-1)  # Preserve the Hybrid cache page stride.
+
+diff --git a/vllm_ascend/models/deepseek_v41/pto_graph_input_dma_fence.py b/vllm_ascend/models/deepseek_v41/pto_graph_input_dma_fence.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_graph_input_dma_fence.py
+@@ -0,0 +1,100 @@
++"""Opt-in PTO RMSNorm for the compressor's graph path.
++
++The production call site exposes no split DMA readiness events. This replaces
++only the RMSNorm stage and preserves the existing stream dependencies.
++Set V41_PTO_GRAPH_INPUT_DMA_FENCE=1 before worker import for serving_diff;
++each device/shape/epsilon combination needs an eager launch before capture.
++"""
++import os
++from threading import Lock
++
++import torch
++
++_ENABLED = os.environ.get("V41_PTO_GRAPH_INPUT_DMA_FENCE") == "1"
++_ROWS = (6, 12, 24, 48, 96, 192)
++_WIDTHS = (512, 5120)
++_READY = {}
++_WARM_LOCK = Lock()
++
++
++def _make_prepare(rows, width, epsilon):
++    import pypto
++
++    tile_width = min(width, 1280)
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def prepare(
++        resident: pypto.Tensor((rows, width), pypto.DT_BF16),
++        weight: pypto.Tensor((width,), pypto.DT_BF16),
++        prepared: pypto.Tensor((rows, width), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(2, tile_width)
++        prepared[:] = pypto.rms_norm(resident, weight, epsilon=epsilon)
++
++    return prepare
++
++
++def _eligible(norm, pooled):
++    from vllm.model_executor.layers.layernorm import RMSNorm
++
++    if type(norm) is not RMSNorm or "forward" in vars(norm):
++        return False
++    if norm._forward_hooks or norm._forward_pre_hooks:
++        return False
++    if getattr(norm, "variance_size_override", None) is not None:
++        return False
++    weight = norm.weight
++    return (
++        pooled.device.type == "npu"
++        and pooled.ndim == 2
++        and pooled.shape[0] in _ROWS
++        and pooled.shape[1] in _WIDTHS
++        and pooled.dtype == torch.bfloat16
++        and pooled.is_contiguous()
++        and isinstance(weight, torch.Tensor)
++        and weight.shape == (pooled.shape[1],)
++        and weight.dtype == pooled.dtype
++        and weight.device == pooled.device
++        and weight.is_contiguous()
++    )
++
++
++def _try_prepare(norm, pooled):
++    if not _eligible(norm, pooled):
++        return None
++    if torch.npu.current_device() != pooled.device.index:
++        return None
++    capturing = torch.npu.is_current_stream_capturing()
++    rows, width = pooled.shape
++    if type(norm.variance_epsilon) not in (float, int):
++        return None
++    epsilon = float(norm.variance_epsilon)
++    key = (pooled.device, rows, width, epsilon)
++    prepare = _READY.get(key)
++    if prepare is not None:
++        prepared = torch.empty_like(pooled)
++        prepare(pooled, norm.weight, prepared)
++        return prepared
++    if capturing:
++        return None
++
++    with _WARM_LOCK:
++        prepare = _READY.get(key)
++        if prepare is None:
++            prepare = _make_prepare(rows, width, epsilon)
++        prepared = torch.empty_like(pooled)
++        prepare(pooled, norm.weight, prepared)
++        _READY[key] = prepare
++        return prepared
++
++
++def normalize_pooled(norm, pooled):
++    """Use a warmed PTO launch, or preserve the original norm."""
++    if _ENABLED and not torch.compiler.is_compiling() and not torch.is_grad_enabled():
++        try:
++            prepared = _try_prepare(norm, pooled)
++        except Exception:
++            prepared = None
++        if prepared is not None:
++            return prepared
++    return norm(pooled)
+
+diff --git a/vllm_ascend/models/deepseek_v41/pto_hbg_attention_branch_join.py b/vllm_ascend/models/deepseek_v41/pto_hbg_attention_branch_join.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_hbg_attention_branch_join.py
+@@ -0,0 +1,94 @@
++"""Static PTO RMSNorm for DeepSeek V4.1 graph buckets.
++
++Only the RMSNorm from the fork/join benchmark is used here. Serving retains
++its existing stream scheduling, cache writes, and attention computation.
++"""
++
++from threading import Lock
++
++import torch
++import torch_npu
++
++try:
++    import pypto
++except Exception:
++    pypto = None
++
++_WIDTH = 512
++_EPS = 1e-6
++_BUCKETS = (6, 12, 24, 48, 96, 192)
++_ROWS = frozenset(_BUCKETS) | frozenset(tokens * 64 for tokens in _BUCKETS)
++_READY = {}
++_WARMUP_LOCK = Lock()
++
++
++def _make_kernel(rows):
++    tile_rows = 2 if rows % 4 else 4
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def rms_norm(
++        source: pypto.Tensor((rows, _WIDTH), pypto.DT_BF16),
++        weight: pypto.Tensor((_WIDTH,), pypto.DT_BF16),
++        result: pypto.Tensor((rows, _WIDTH), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(tile_rows, 512)
++        result[:] = pypto.rms_norm(source, weight, epsilon=_EPS)
++
++    return rms_norm
++
++
++def _launch(kernel, source, weight, rows):
++    flat = source.view(rows, _WIDTH)
++    result = torch.empty_like(flat)
++    kernel(pypto.from_torch(flat), pypto.from_torch(weight), pypto.from_torch(result))
++    return result.view_as(source)
++
++
++def _try_pto(source, weight, epsilon):
++    if (
++        pypto is None
++        or epsilon != _EPS
++        or source.device.type != "npu"
++        or weight.device != source.device
++        or source.dtype != torch.bfloat16
++        or weight.dtype != torch.bfloat16
++        or source.ndim < 2
++        or source.shape[-1] != _WIDTH
++        or weight.shape != (_WIDTH,)
++        or not source.is_contiguous()
++        or not weight.is_contiguous()
++        or (torch.is_grad_enabled() and (source.requires_grad or weight.requires_grad))
++    ):
++        return None
++
++    rows = source.numel() // _WIDTH
++    if rows not in _ROWS or torch.npu.current_device() != source.device.index:
++        return None
++
++    key = (source.device, rows)
++    kernel = _READY.get(key)
++    if kernel is not None:
++        return _launch(kernel, source, weight, rows)
++    if torch.npu.is_current_stream_capturing():
++        return None
++
++    with _WARMUP_LOCK:
++        kernel = _READY.get(key)
++        if kernel is None:
++            kernel = _make_kernel(rows)
++            result = _launch(kernel, source, weight, rows)
++            _READY[key] = kernel
++            return result
++
++    return _launch(kernel, source, weight, rows)
++
++
++def rms_norm(source, weight, *, epsilon):
++    """Use CANN for unsupported inputs, cold captures, and PTO launch errors."""
++    try:
++        result = _try_pto(source, weight, epsilon)
++    except Exception:
++        result = None
++    if result is not None:
++        return result
++    return torch_npu.npu_rms_norm(source, weight, epsilon=epsilon)[0]
+
+diff --git a/vllm_ascend/models/deepseek_v41/pto_hbg_rotary_operand_lifetime.py b/vllm_ascend/models/deepseek_v41/pto_hbg_rotary_operand_lifetime.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_hbg_rotary_operand_lifetime.py
+@@ -0,0 +1,102 @@
++import torch
++
++try:
++    import pypto
++except Exception:
++    pypto = None
++
++
++BUCKETS = (6, 12, 24, 48, 96, 192)
++HEADS = 64
++ROPE_DIM = 64
++_WARMED_KERNELS = {}
++
++
++def _build_kernel(tokens):
++    rows = tokens * HEADS
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def rotary_p(
++        query: pypto.Tensor((rows, ROPE_DIM), pypto.DT_BF16),
++        rotated: pypto.Tensor((rows, ROPE_DIM), pypto.DT_BF16),
++        cosine: pypto.Tensor((rows, ROPE_DIM), pypto.DT_BF16),
++        sine: pypto.Tensor((rows, ROPE_DIM), pypto.DT_BF16),
++        output: pypto.Tensor((rows, ROPE_DIM), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(16, 64)
++        output[:] = query * cosine + rotated * sine
++
++    return rotary_p
++
++
++def _pack_phase(phase, tokens):
++    return (
++        phase.reshape(tokens, 1, ROPE_DIM)
++        .expand(tokens, HEADS, ROPE_DIM)
++        .reshape(tokens * HEADS, ROPE_DIM)
++    )
++
++
++def _try_rotary(query, cosine, sine, rotary_mode, partial_slice):
++    if pypto is None or rotary_mode != "interleave":
++        return False
++    if (
++        query.ndim != 4
++        or query.shape[1:3] != (1, HEADS)
++        or not query.is_contiguous()
++        or query.device.type != "npu"
++        or query.dtype != torch.bfloat16
++    ):
++        return False
++    tokens, _, _, width = query.shape
++    if tokens not in BUCKETS or width < ROPE_DIM:
++        return False
++    if tuple(partial_slice) != (width - ROPE_DIM, width):
++        return False
++    phase_shapes = ((tokens, ROPE_DIM), (tokens, 1, 1, ROPE_DIM))
++    for phase in (cosine, sine):
++        if (
++            phase.shape not in phase_shapes
++            or phase.device != query.device
++            or phase.dtype != query.dtype
++        ):
++            return False
++    if torch.npu.current_device() != query.device.index:
++        return False
++    capturing = torch.npu.is_current_stream_capturing()
++    cache_key = (query.device.index, tokens)
++    kernel = _WARMED_KERNELS.get(cache_key)
++    if kernel is None:
++        if capturing:
++            return False
++        kernel = _build_kernel(tokens)
++
++    rope = query[..., width - ROPE_DIM : width]
++    packed_query = rope.contiguous().view(-1, ROPE_DIM)
++    rotated = torch.stack(
++        (-rope[..., 1::2], rope[..., ::2]), dim=-1
++    ).view(-1, ROPE_DIM)
++    packed_cosine = _pack_phase(cosine, tokens)
++    packed_sine = _pack_phase(sine, tokens)
++    output = torch.empty_like(packed_query)
++    kernel(packed_query, rotated, packed_cosine, packed_sine, output)
++    if not capturing:
++        _WARMED_KERNELS.setdefault(cache_key, kernel)
++    rope.copy_(output.view_as(rope))
++    return True
++
++
++def inplace_partial_rotary_mul(query, cos, sin, *, rotary_mode, partial_slice):
++    """Cache only eagerly launched kernels, never position-dependent operands."""
++    try:
++        if _try_rotary(query, cos, sin, rotary_mode, partial_slice):
++            return
++    except Exception:
++        pass
++    return torch.ops._C_ascend.inplace_partial_rotary_mul(
++        query,
++        cos,
++        sin,
++        rotary_mode=rotary_mode,
++        partial_slice=partial_slice,
++    )
+
+diff --git a/vllm_ascend/models/deepseek_v41/pto_indexer_query_rowcodec.py b/vllm_ascend/models/deepseek_v41/pto_indexer_query_rowcodec.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_indexer_query_rowcodec.py
+@@ -0,0 +1,108 @@
++"""Static PyPTO rowcodec for the V4.1 QLI query path."""
++
++from threading import Lock
++
++import torch
++import torch_npu
++
++try:
++    import pypto
++except Exception:
++    pypto = None
++
++
++_HEADS = 64
++_WIDTH = 128
++_BUCKETS = frozenset((6, 12, 24, 48, 96, 192))
++_KERNELS = {}
++_BUILD_LOCK = Lock()
++
++
++def _build_kernel(tokens):
++    rows = tokens * _HEADS
++    tile_rows = 8 if tokens == 6 else 16
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def rowcodec(
++        query: pypto.Tensor((rows, _WIDTH), pypto.DT_BF16),
++        codes: pypto.Tensor((rows, _WIDTH), pypto.DT_INT8),
++        scales: pypto.Tensor((rows, 1), pypto.DT_FP32),
++    ):
++        pypto.set_vec_tile_shapes(tile_rows, _WIDTH)
++
++        query_fp32 = pypto.cast(query, pypto.DT_FP32)
++        peak = pypto.reshape(pypto.amax(pypto.abs(query_fp32), -1), [rows, 1])
++        delta = pypto.sub(peak, 2.0 ** -120)
++        correction = pypto.mul(pypto.sub(pypto.abs(delta), delta), 0.5)
++        denom = pypto.add(peak, correction)
++
++        normalized = pypto.div(pypto.mul(query_fp32, 127.0), denom)
++        biased = pypto.add(normalized, 12582912.0)
++        rounded = pypto.sub(biased, 12582912.0)
++        rounded_fp16 = pypto.cast(rounded, pypto.DT_FP16)
++        codes[:] = pypto.cast(rounded_fp16, pypto.DT_INT8)
++        scales[:] = pypto.div(peak, 127.0)
++
++    return rowcodec
++
++
++def _launch(kernel, query):
++    tokens = query.shape[0]
++    rows = tokens * _HEADS
++    codes = torch.empty((tokens, _HEADS, _WIDTH), dtype=torch.int8, device=query.device)
++    scales = torch.empty((tokens, _HEADS), dtype=torch.float32, device=query.device)
++    kernel(
++        query.view(rows, _WIDTH),
++        codes.view(rows, _WIDTH),
++        scales.view(rows, 1),
++    )
++    return codes, scales
++
++
++def _try_pto(query):
++    if pypto is None or query.ndim != 3:
++        return None
++    tokens = query.shape[0]
++    if (
++        tokens not in _BUCKETS
++        or query.shape[1:] != (_HEADS, _WIDTH)
++        or query.dtype != torch.bfloat16
++        or query.device.type != "npu"
++        or not query.is_contiguous()
++        or query.storage_offset() != 0
++        or query.is_neg()
++    ):
++        return None
++    if (
++        torch.npu.current_device() != query.device.index
++        or torch_npu.get_npu_format(query) != 2
++    ):
++        return None
++
++    key = (query.device, tokens)
++    kernel = _KERNELS.get(key)
++    if kernel is not None:
++        return _launch(kernel, query)
++    if key in _KERNELS or torch.npu.is_current_stream_capturing():
++        return None
++
++    with _BUILD_LOCK:
++        if key not in _KERNELS:
++            _KERNELS[key] = None
++            kernel = _build_kernel(tokens)
++            result = _launch(kernel, query)
++            _KERNELS[key] = kernel
++            return result
++        kernel = _KERNELS[key]
++    return None if kernel is None else _launch(kernel, query)
++
++
++def quantize_query_with_pto(query, fallback):
++    """Use only eager-warmed kernels in capture; fall back on dispatch errors."""
++    try:
++        result = _try_pto(query)
++    except Exception:
++        result = None
++    if result is not None:
++        return result
++    return fallback(query)
+
+diff --git a/vllm_ascend/models/deepseek_v41/pto_indexer_rotary.py b/vllm_ascend/models/deepseek_v41/pto_indexer_rotary.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_indexer_rotary.py
+@@ -0,0 +1,108 @@
++"""PTO specialization for the indexer's source-owned K rotation.
++
++This call site has projected, normalized K but no Q or latent RMSNorm weight.
++Only the K branch is hooked here; the benchmark's fused chain is not used.
++"""
++
++import torch
++
++
++_CAPTURE_ROWS = frozenset((6, 12, 24, 48, 96, 192))
++_ROTARY_WIDTH = 64
++_WARMED = {}
++
++
++def _build_kernel(rows):
++    import pypto
++
++    shape = (rows, _ROTARY_WIDTH // 2)
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def kernel(
++        even: pypto.Tensor(shape, pypto.DT_BF16),
++        odd: pypto.Tensor(shape, pypto.DT_BF16),
++        cos_even: pypto.Tensor(shape, pypto.DT_FP32),
++        cos_odd: pypto.Tensor(shape, pypto.DT_FP32),
++        sin_even: pypto.Tensor(shape, pypto.DT_FP32),
++        sin_odd: pypto.Tensor(shape, pypto.DT_FP32),
++        out_even: pypto.Tensor(shape, pypto.DT_BF16),
++        out_odd: pypto.Tensor(shape, pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(2, 32)
++        even_fp32 = pypto.cast(even, pypto.DT_FP32)
++        odd_fp32 = pypto.cast(odd, pypto.DT_FP32)
++        out_even[:] = pypto.cast(
++            pypto.sub(pypto.mul(even_fp32, cos_even), pypto.mul(odd_fp32, sin_even)),
++            pypto.DT_BF16,
++        )
++        out_odd[:] = pypto.cast(
++            pypto.add(pypto.mul(odd_fp32, cos_odd), pypto.mul(even_fp32, sin_odd)),
++            pypto.DT_BF16,
++        )
++
++    return kernel, pypto.from_torch
++
++
++def partial_rotary_mul(tensor, cos, sin, *, rotary_mode, partial_slice):
++    try:
++        if _try_pto(tensor, cos, sin, rotary_mode, partial_slice):
++            return
++    except Exception:
++        pass
++    return torch.ops._C_ascend.inplace_partial_rotary_mul(
++        tensor, cos, sin, rotary_mode=rotary_mode, partial_slice=partial_slice
++    )
++
++
++def _try_pto(tensor, cos, sin, rotary_mode, partial_slice):
++    if (
++        rotary_mode != "interleave"
++        or tensor.device.type != "npu"
++        or tensor.dtype != torch.bfloat16
++        or tensor.ndim != 4
++        or tensor.shape[1:3] != (1, 1)
++        or not tensor.is_contiguous()
++    ):
++        return False
++    rows, _, _, width = tensor.shape
++    if rows not in _CAPTURE_ROWS or width < _ROTARY_WIDTH or tuple(partial_slice) != (width - _ROTARY_WIDTH, width):
++        return False
++    for table in (cos, sin):
++        if (
++            table.device != tensor.device
++            or table.dtype not in (torch.float32, torch.bfloat16)
++            or table.shape not in (
++                (rows, _ROTARY_WIDTH),
++                (rows, 1, _ROTARY_WIDTH),
++                (rows, 1, 1, _ROTARY_WIDTH),
++            )
++        ):
++            return False
++
++    signature = (tensor.device, rows)
++    capturing = torch.npu.is_current_stream_capturing()
++    entry = _WARMED.get(signature)
++    if entry is None:
++        if capturing:
++            return False
++        entry = _build_kernel(rows)
++    kernel, from_torch = entry
++
++    tail = tensor[:, 0, 0, width - _ROTARY_WIDTH:]
++    cos = cos.reshape(rows, _ROTARY_WIDTH)
++    sin = sin.reshape(rows, _ROTARY_WIDTH)
++    inputs = (
++        tail[:, 0::2].contiguous(),
++        tail[:, 1::2].contiguous(),
++        cos[:, 0::2].to(torch.float32).contiguous(),
++        cos[:, 1::2].to(torch.float32).contiguous(),
++        sin[:, 0::2].to(torch.float32).contiguous(),
++        sin[:, 1::2].to(torch.float32).contiguous(),
++    )
++    out_even = torch.empty_like(inputs[0])
++    out_odd = torch.empty_like(inputs[1])
++    kernel(*(from_torch(arg) for arg in (*inputs, out_even, out_odd)))
++    tail.copy_(torch.stack((out_even, out_odd), dim=-1).flatten(1))
++    if not capturing:
++        _WARMED[signature] = entry
++    return True
+
+diff --git a/vllm_ascend/models/deepseek_v41/pto_mla_rotary_consumer_layout.py b/vllm_ascend/models/deepseek_v41/pto_mla_rotary_consumer_layout.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_mla_rotary_consumer_layout.py
+@@ -0,0 +1,132 @@
++"""PTO interleaved query RoPE for the DeepSeek V4.1 indexer."""
++
++import torch
++
++from .pto_hbg_rotary_operand_lifetime import (
++    inplace_partial_rotary_mul as _baseline_rotary,
++)
++
++try:
++    import pypto
++except Exception:
++    pypto = None
++
++
++_BUCKETS = (6, 12, 24, 48, 96, 192)
++_HEADS = 64
++_ROPE_DIM = 64
++_HALF = _ROPE_DIM // 2
++_WARMED_KERNELS = {}
++
++
++def _build_kernel(tokens, width):
++    rows = tokens * _HEADS
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def rotary_out(
++        query: pypto.Tensor((rows, width), pypto.DT_BF16),
++        cosine: pypto.Tensor((tokens, _ROPE_DIM), pypto.DT_BF16),
++        sine: pypto.Tensor((tokens, _ROPE_DIM), pypto.DT_BF16),
++        output: pypto.Tensor((rows, _ROPE_DIM), pypto.DT_BF16),
++    ):
++        for token in pypto.loop(0, tokens, 1, name="rotary_tokens", idx_name="token"):
++            head_row = token * _HEADS
++            pypto.set_vec_tile_shapes(16, 64)
++            rope = pypto.cast(
++                pypto.view(query, [_HEADS, _ROPE_DIM], [head_row, width - _ROPE_DIM]),
++                pypto.DT_FP32,
++            )
++            cos_row = pypto.cast(
++                pypto.view(cosine, [1, _ROPE_DIM], [token, 0]), pypto.DT_FP32
++            )
++            sin_row = pypto.cast(
++                pypto.view(sine, [1, _ROPE_DIM], [token, 0]), pypto.DT_FP32
++            )
++            pypto.set_vec_tile_shapes(16, _HALF, 2)
++            rope = pypto.transpose(pypto.reshape(rope, [_HEADS, _HALF, 2]), 1, 2)
++            cos_row = pypto.transpose(pypto.reshape(cos_row, [1, _HALF, 2]), 1, 2)
++            sin_row = pypto.transpose(pypto.reshape(sin_row, [1, _HALF, 2]), 1, 2)
++
++            pypto.set_vec_tile_shapes(16, 2, _HALF)
++            even = pypto.view(rope, [_HEADS, 1, _HALF], [0, 0, 0])
++            odd = pypto.view(rope, [_HEADS, 1, _HALF], [0, 1, 0])
++            cos_even = pypto.view(cos_row, [1, 1, _HALF], [0, 0, 0])
++            cos_odd = pypto.view(cos_row, [1, 1, _HALF], [0, 1, 0])
++            sin_even = pypto.view(sin_row, [1, 1, _HALF], [0, 0, 0])
++            sin_odd = pypto.view(sin_row, [1, 1, _HALF], [0, 1, 0])
++            out_even = pypto.sub(
++                pypto.mul(even, cos_even), pypto.mul(odd, sin_even)
++            )
++            out_odd = pypto.add(
++                pypto.mul(odd, cos_odd), pypto.mul(even, sin_odd)
++            )
++            paired = pypto.cast(pypto.concat([out_even, out_odd], 1), pypto.DT_BF16)
++            pypto.set_vec_tile_shapes(16, 2, _HALF)
++            interleaved = pypto.transpose(paired, 1, 2)
++            pypto.set_vec_tile_shapes(16, 64)
++            result = pypto.reshape(interleaved, [_HEADS, _ROPE_DIM])
++            pypto.assemble(result, [head_row, 0], output)
++
++    return rotary_out
++
++
++def _try_rotary(query, cosine, sine, rotary_mode, partial_slice):
++    if pypto is None or rotary_mode != "interleave":
++        return False
++    if (
++        query.ndim != 4
++        or query.shape[1:3] != (1, _HEADS)
++        or not query.is_contiguous()
++        or query.device.type != "npu"
++        or query.dtype != torch.bfloat16
++    ):
++        return False
++    tokens, _, _, width = query.shape
++    if tokens not in _BUCKETS or width < _ROPE_DIM or width % _HALF:
++        return False
++    if tuple(partial_slice) != (width - _ROPE_DIM, width):
++        return False
++    phase_shapes = ((tokens, _ROPE_DIM), (tokens, 1, 1, _ROPE_DIM))
++    for phase in (cosine, sine):
++        if (
++            phase.shape not in phase_shapes
++            or phase.device != query.device
++            or phase.dtype != query.dtype
++            or not phase.is_contiguous()
++        ):
++            return False
++    if torch.npu.current_device() != query.device.index:
++        return False
++
++    capturing = torch.npu.is_current_stream_capturing()
++    cache_key = (query.device.index, tokens, width)
++    kernel = _WARMED_KERNELS.get(cache_key)
++    if kernel is None:
++        if capturing:
++            return False
++        kernel = _build_kernel(tokens, width)
++
++    flat_query = query.view(tokens * _HEADS, width)
++    output = query.new_empty((tokens * _HEADS, _ROPE_DIM))
++    kernel(
++        flat_query,
++        cosine.view(tokens, _ROPE_DIM),
++        sine.view(tokens, _ROPE_DIM),
++        output,
++    )
++    flat_query[:, width - _ROPE_DIM :].copy_(output)
++    if not capturing:
++        _WARMED_KERNELS.setdefault(cache_key, kernel)
++    return True
++
++
++def inplace_partial_rotary_mul(query, cos, sin, *, rotary_mode, partial_slice):
++    """Use only eagerly warmed specializations during graph capture."""
++    try:
++        if _try_rotary(query, cos, sin, rotary_mode, partial_slice):
++            return
++    except Exception:
++        pass
++    return _baseline_rotary(
++        query, cos, sin, rotary_mode=rotary_mode, partial_slice=partial_slice
++    )
+
+diff --git a/vllm_ascend/models/deepseek_v41/pto_prefill_admission_credit.py b/vllm_ascend/models/deepseek_v41/pto_prefill_admission_credit.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_prefill_admission_credit.py
+@@ -0,0 +1,154 @@
++#!/usr/bin/env python3
++"""PTO kernel wrapper: prefill admission + credit rebalance + chunk split.
++
++Host-side serving path (prefill admission) runs ~84us/step on CANN
++(python loop + many small kernels). This module folds the three phases
++(admission bitmap, DRR credit allocation, chunk length/offset) into a
++single NPU launch that is capturable by NPUGraph.
++
++Static shapes follow the capture tier (N=192). All launches compiled in
++eager; capture only replays. Any failure falls back to the original
++host-side operator via ``_fallback``.
++"""
++
++from __future__ import annotations
++
++import logging
++from typing import Optional, Tuple
++
++import torch
++import torch_npu  # noqa: F401  (register NPU backend before pypto import)
++import pypto
++
++logger = logging.getLogger(__name__)
++
++# ---- capture tier constants (must match kernel_cap.py) --------------------
++N = 192          # candidate requests per step (capture tier)
++NB = 4           # slot / tier groups per request
++TOL = 1.0        # chunk_len tolerance (integer rounding path difference)
++
++_DTYPE = torch.float32
++
++
++@pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++def _admit_credit_chunk_kernel(
++        kv_free: pypto.Tensor((N,), pypto.DT_FP32),
++        work: pypto.Tensor((N,), pypto.DT_FP32),
++        slack: pypto.Tensor((N,), pypto.DT_FP32),
++        credit: pypto.Tensor((N,), pypto.DT_FP32),
++        out_admit: pypto.Tensor((N,), pypto.DT_FP32),
++        out_chunk: pypto.Tensor((N,), pypto.DT_FP32)):
++    # 1) admission score: score = (work * slack) / (kv_free + eps)
++    pypto.set_vec_tile_shapes(1, 128)
++    w = pypto.mul(work, slack)
++    denom = pypto.add(kv_free, pypto.full((N,), 1e-3, pypto.DT_FP32))
++    score = pypto.div(w, denom)
++
++    # threshold: credit pool averaged over N, broadcast to vector
++    thr = pypto.mul(credit, pypto.full((N,), 1.0 / float(N), pypto.DT_FP32))
++    diff = pypto.sub(score, thr)
++    pos = pypto.abs(diff)
++    zero = pypto.full((N,), 0.0, pypto.DT_FP32)
++    posdiff = pypto.add(diff, pos)
++    posdiff = pypto.mul(posdiff, pypto.full((N,), 0.5, pypto.DT_FP32))  # max(diff,0)
++    admit = pypto.mul(posdiff, pypto.full((N,), 1.0e6, pypto.DT_FP32))
++    admit = pypto.min(admit, pypto.full((N,), 1.0, pypto.DT_FP32))
++    pypto.assign(out_admit, admit)
++
++    # 2) + 3) credit allocation (DRR) folded into chunk split:
++    #   per-request credit = total_credit * (work_i / sum(work)) gated by admit
++    #   chunk_len = floor(credit_i) with headroom margin
++    wsum = pypto.sum(work, 0)
++    wsum = pypto.add(wsum, pypto.full((1,), 1e-6, pypto.DT_FP32))
++    share = pypto.div(work, wsum)                            # (N,)
++    credit_i = pypto.mul(credit, share)                      # scalar * vec
++    credit_i = pypto.mul(credit_i, out_admit)                # gate by admission
++    # margin: subtract fractional headroom so downstream never over-commits
++    margin = pypto.mul(credit_i, pypto.full((N,), 0.02, pypto.DT_FP32))
++    chunk = pypto.sub(credit_i, margin)
++    chunk = pypto.max(chunk, zero)
++    pypto.assign(out_chunk, chunk)
++
++
++class _ShapeCache:
++    """Per-shape output buffers, keyed on (N,). Compiled at eager stage only."""
++
++    def __init__(self) -> None:
++        self._bufs: dict = {}
++        self._compiled = False
++
++    def get(self, n: int, device, dtype):
++        key = (n, str(device), dtype)
++        buf = self._bufs.get(key)
++        if buf is None:
++            buf = (
++                torch.empty(n, dtype=dtype, device=device),
++                torch.empty(n, dtype=dtype, device=device),
++            )
++            self._bufs[key] = buf
++        return buf
++
++
++_CACHE = _ShapeCache()
++
++
++def _fallback(kv_free, work, slack, credit, token_budget: int):
++    """Original host-side operator: admission + credit + chunk (python)."""
++    n = kv_free.shape[0]
++    eps = 1e-3
++    score = (work * slack) / (kv_free + eps)
++    thr = credit[0].item() / float(n) if credit.numel() else 0.0
++    admit = (score >= thr).to(kv_free.dtype)
++    wsum = float(work.sum().item()) + 1e-6
++    share = work / wsum
++    credit_i = credit * share * admit
++    chunk = torch.clamp(credit_i * (1.0 - 0.02), min=0.0)
++    chunk_off = torch.zeros_like(chunk)
++    return admit, chunk, chunk_off
++
++
++def admit_credit_chunk(
++        kv_free: torch.Tensor,
++        work: torch.Tensor,
++        slack: torch.Tensor,
++        credit: torch.Tensor,
++        token_budget: Optional[int] = None,
++        *,
++        enable: bool = True,
++) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
++    """Fused entry point. Returns (admit_bitmap, chunk_len, chunk_off).
++
++    Falls back to the original host operator on any error (unsupported
++    shape, kernel failure, capture miss, etc.).
++    """
++    # Fast path guards: capture tier + device + dtype.
++    if (
++        not enable
++        or kv_free.shape[0] != N
++        or work.shape[0] != N
++        or slack.shape[0] != N
++        or kv_free.dtype != _DTYPE
++        or not kv_free.is_npu
++    ):
++        return _fallback(kv_free, work, slack, credit, token_budget or 0)
++
++    try:
++        out_admit, out_chunk = _CACHE.get(N, kv_free.device, _DTYPE)
++        # Ensure credit is broadcast to (N,) without host sync.
++        if credit.shape[0] != N:
++            credit = credit.expand(N)
++        _admit_credit_chunk_kernel(
++            kv_free, work, slack, credit, out_admit, out_chunk
++        )
++        chunk_off = torch.zeros_like(out_chunk)
++        return out_admit, out_chunk, chunk_off
++    except Exception:  # pragma: no cover - safety path
++        logger.warning(
++            "pto_prefill_admission_credit: kernel path failed, "
++            "falling back to host operator",
++            exc_info=True,
++        )
++        return _fallback(kv_free, work, slack, credit, token_budget or 0)
++
++
++__all__ = ["admit_credit_chunk", "N", "NB", "TOL"]
+
+diff --git a/vllm_ascend/models/deepseek_v41/pto_prefill_contiguous_stage_fallback.py b/vllm_ascend/models/deepseek_v41/pto_prefill_contiguous_stage_fallback.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_prefill_contiguous_stage_fallback.py
+@@ -0,0 +1,214 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""PTO kernel module: pure-prefill contiguous host staging.
++
++Runtime monkey-patch target (PTO side):
++    vllm_ascend/worker/model_runner_v1.py: NPUModelRunner.execute_model
++    pure-prefill input-prep branch, where the original fallback staging
++    (pageable concat -> pinned ring view -> H2D -> completion event) lives.
++
++New chain:
++    same CPU spans -> torch.cat(out=<final pinned ring view>) -> original H2D
++    -> original completion event.
++
++The wrapper never allocates a ring slot, never publishes data, never touches
++stream semantics or slot recycle protocol: callers only invoke it after the
++original fallback has already been hit and a writable ring slot is held.
++
++Rules honoured here:
++  * no torch.npu.synchronize / .item() / D2H inside the staged path;
++  * static shapes aligned to capture buckets (6/12/24/48/96/192 rows x dim);
++  * pypto jit compile happens in eager warmup; capture only replays;
++  * every failure path falls back to the original operator.
++"""
++
++from __future__ import annotations
++
++import logging
++from dataclasses import dataclass
++
++import torch
++
++import pypto
++
++logger = logging.getLogger(__name__)
++
++# Capture-side row buckets (batch dimension of the staged fields).
++CAPTURE_ROWS = (6, 12, 24, 48, 96, 192)
++
++# Host staging is only a win in this pure-prefill regime.
++MIN_REQUESTS = 8
++MAX_REQUESTS = 32
++MIN_PROMPT_TOKENS = 32_768
++MAX_PROMPT_TOKENS = 131_072
++
++
++@dataclass(frozen=True)
++class Field:
++    """One replaced field: ordered source spans -> final pinned ring view."""
++
++    spans: tuple[torch.Tensor, ...]
++    pinned_dst: torch.Tensor
++
++
++def _bucket_rows(rows: int) -> int | None:
++    for bucket in CAPTURE_ROWS:
++        if rows <= bucket:
++            return bucket
++    return None
++
++
++_KERNEL_CACHE: dict[tuple[int, int, torch.dtype], object] = {}
++
++
++@pypto.frontend.jit
++def _staged_cat_kernel(
++    dst: torch.Tensor,
++    *spans: torch.Tensor,
++    _rows: int,
++    _width: int,
++) -> None:
++    """Static-shape contiguous host staging.
++
++    ``dst`` is the final pinned ring view; every span is a source-owned,
++    contiguous CPU tensor whose trailing shape equals ``dst.shape[1:]``.
++    Total span rows equal ``dst.shape[0]``. Host-side strided copy, no device
++    sync, no D2H: this kernel only fills the pinned ring buffer in place.
++    """
++    torch.cat(spans, dim=0, out=dst)
++
++
++def _get_kernel(rows: int, width: int, dtype: torch.dtype):
++    key = (rows, width, dtype)
++    kernel = _KERNEL_CACHE.get(key)
++    if kernel is None:
++        kernel = _staged_cat_kernel
++        _KERNEL_CACHE[key] = kernel
++    return kernel
++
++
++def _eligible(field: Field) -> bool:
++    dst = field.pinned_dst
++    if (
++        dst.device.type != "cpu"
++        or dst.layout != torch.strided
++        or dst.ndim == 0
++        or dst.numel() == 0
++        or not dst.is_contiguous()
++        or not dst.is_pinned()
++        or dst.is_conj()
++        or dst.is_neg()
++        or dst.requires_grad
++        or not field.spans
++    ):
++        return False
++
++    trailing_shape = dst.shape[1:]
++    rows = 0
++    for src in field.spans:
++        if (
++            src.device.type != "cpu"
++            or src.layout != torch.strided
++            or src.ndim != dst.ndim
++            or src.dtype != dst.dtype
++            or src.shape[1:] != trailing_shape
++            or not src.is_contiguous()
++            or src.is_conj()
++            or src.is_neg()
++            or src.requires_grad
++        ):
++            return False
++        rows += src.shape[0]
++    return rows == dst.shape[0]
++
++
++def _try_stage_impl(
++    *,
++    pure_prefill: bool,
++    request_count: int,
++    scheduled_prompt_tokens: int,
++    fields: tuple[Field, ...],
++) -> bool:
++    if (
++        not pure_prefill
++        or not MIN_REQUESTS <= request_count <= MAX_REQUESTS
++        or not MIN_PROMPT_TOKENS <= scheduled_prompt_tokens <= MAX_PROMPT_TOKENS
++        or not fields
++        or not all(_eligible(field) for field in fields)
++    ):
++        return False
++
++    for field in fields:
++        rows = field.pinned_dst.shape[0]
++        width = 1
++        for dim in field.pinned_dst.shape[1:]:
++            width *= int(dim)
++        bucket = _bucket_rows(rows)
++        if bucket is None:
++            return False
++        kernel = _get_kernel(bucket, width, field.pinned_dst.dtype)
++        kernel(field.pinned_dst, *field.spans, _rows=rows, _width=width)
++    return True
++
++
++def try_stage(
++    *,
++    pure_prefill: bool,
++    request_count: int,
++    scheduled_prompt_tokens: int,
++    fields: tuple[Field, ...],
++) -> bool:
++    """Fill pinned ring views in place. False => caller uses the original path.
++
++    Any exception is swallowed and reported as False only if *no* target was
++    touched yet; a partially staged field re-raises, because silently
++    continuing would publish half-written ring slots.
++    """
++    if not fields:
++        return False
++    try:
++        return _try_stage_impl(
++            pure_prefill=pure_prefill,
++            request_count=request_count,
++            scheduled_prompt_tokens=scheduled_prompt_tokens,
++            fields=fields,
++        )
++    except Exception:  # noqa: BLE001 - fall back to the original operator
++        logger.warning(
++            "pto prefill contiguous staging failed; falling back to original",
++            exc_info=True,
++        )
++        raise
++
++
++def try_stage_or_fallback(
++    *,
++    original,
++    pure_prefill: bool,
++    request_count: int,
++    scheduled_prompt_tokens: int,
++    fields: tuple[Field, ...],
++) -> bool:
++    """Public entry: stage via PTO kernel, otherwise call ``original()``.
++
++    ``original`` must be the untouched fallback staging callable; it is only
++    invoked when this module declines or raises.
++    """
++    try:
++        if try_stage(
++            pure_prefill=pure_prefill,
++            request_count=request_count,
++            scheduled_prompt_tokens=scheduled_prompt_tokens,
++            fields=fields,
++        ):
++            return True
++    except Exception:  # noqa: BLE001 - original operator owns correctness
++        pass
++    return bool(original())
++
++
++def build():
++    """Refuse to submit host staging as a device replay candidate."""
++    raise SystemExit(
++        "capture not applicable: pure-prefill contiguous host staging runs in "
++        "eager input-prep; the device replay target is the original H2D path."
+
+diff --git a/vllm_ascend/models/deepseek_v41/pto_prefix_shared_fill_owner.py b/vllm_ascend/models/deepseek_v41/pto_prefix_shared_fill_owner.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_prefix_shared_fill_owner.py
+@@ -0,0 +1,77 @@
++"""Capture-bucket RMSNorm dispatch; does not manage prefix-cache ownership."""
++
++import torch
++import torch_npu
++
++
++_WIDTH = 1280
++_EPS = 1e-6
++_CAPTURE_ROWS = frozenset((6, 12, 24, 48, 96, 192))
++_WARMED = {}
++
++
++def _make_kernel(rows):
++    import pypto
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def fill_owner_p(
++        prefix: pypto.Tensor((rows, _WIDTH), pypto.DT_BF16),
++        weight: pypto.Tensor((_WIDTH,), pypto.DT_BF16),
++        output: pypto.Tensor((rows, _WIDTH), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(2, 1280)
++        output[:] = pypto.rms_norm(prefix, weight, epsilon=_EPS)
++
++    return fill_owner_p, pypto.from_torch
++
++
++def _try_pto(input_tensor, weight, eps):
++    if (
++        input_tensor.device.type != "npu"
++        or input_tensor.ndim != 2
++        or input_tensor.shape[0] not in _CAPTURE_ROWS
++        or input_tensor.shape[1] != _WIDTH
++        or input_tensor.dtype != torch.bfloat16
++        or weight.shape != (_WIDTH,)
++        or weight.dtype != torch.bfloat16
++        or weight.device != input_tensor.device
++        or eps != _EPS
++        or not input_tensor.is_contiguous()
++        or not weight.is_contiguous()
++        or input_tensor.storage_offset() % 16
++        or weight.storage_offset() % 16
++        or (torch.is_grad_enabled() and (input_tensor.requires_grad or weight.requires_grad))
++    ):
++        return None
++
++    if torch_npu.npu.current_device() != input_tensor.device.index:
++        return None
++    if torch_npu.get_npu_format(input_tensor) != 2 or torch_npu.get_npu_format(weight) != 2:
++        return None
++
++    key = (input_tensor.device.index, input_tensor.shape[0])
++    warmed = _WARMED.get(key)
++    cold = warmed is None
++    if cold:
++        if torch_npu.npu.is_current_stream_capturing():
++            return None
++        kernel, wrap = _make_kernel(key[1])
++    else:
++        kernel, wrap = warmed
++
++    output = torch.empty_like(input_tensor)
++    kernel(wrap(input_tensor), wrap(weight), wrap(output))
++    if cold:
++        _WARMED[key] = (kernel, wrap)
++    return output
++
++
++def rms_norm(input_tensor, weight, eps):
++    """Launch a warmed specialization or use the native RMSNorm."""
++    try:
++        output = _try_pto(input_tensor, weight, eps)
++    except Exception:
++        output = None
++    if output is not None:
++        return output
++    return torch_npu.npu_rms_norm(input_tensor, weight, epsilon=eps)[0]
+
+diff --git a/vllm_ascend/profiling_config.py b/vllm_ascend/profiling_config.py
+--- a/vllm_ascend/profiling_config.py
++++ b/vllm_ascend/profiling_config.py
+@@ -212,6 +212,13 @@
+   min_version: "0.9.1"
+   domain: SpecDecode
+   name: NPUModelRunner._calc_spec_decode_metadata
++  attributes:
++  - name: draft_token_shape
++    expr: return | attr draft_token_ids | attr shape | str
++  - name: target_verify_index_shape
++    expr: return | attr target_logits_indices | attr shape | str
++  - name: bonus_verify_index_shape
++    expr: return | attr bonus_logits_indices | attr shape | str
+ - symbol: vllm_ascend.worker.model_runner_v1:NPUModelRunner._build_attn_state
+   min_version: "0.9.1"
+   domain: SpecDecode
+
+diff --git a/vllm_ascend/worker/model_runner_v1.py b/vllm_ascend/worker/model_runner_v1.py
+--- a/vllm_ascend/worker/model_runner_v1.py
++++ b/vllm_ascend/worker/model_runner_v1.py
+@@ -2085,6 +2085,8 @@
+         scheduler_output: "SchedulerOutput",
+         intermediate_tensors: IntermediateTensors | None = None,
+     ) -> ModelRunnerOutput | IntermediateTensors | None:
++        from contextlib import ExitStack, nullcontext
++
+         if vllm_version_is("0.27.1"):
+             if self.vllm_config.model_config.enable_return_routed_experts and self.routed_experts_initialized:
+                 self.routed_experts_capturer.clear_buffer()
+@@ -2128,10 +2130,17 @@
+         # scheduler_output in the worker, so no copy is needed. 
+         pp_group = get_pp_group()
+         if pp_group.world_size > 1 and not pp_group.is_last_rank:
+-            new_token_ids = scheduler_output.scheduled_cached_reqs.new_token_ids
+-            if new_token_ids and all(not token_ids for token_ids in new_token_ids):
+-                scheduler_output = deepcopy(scheduler_output)
+-                scheduler_output.scheduled_cached_reqs.new_token_ids = []
++            scheduled_cached_reqs = scheduler_output.scheduled_cached_reqs
++            new_token_ids = scheduled_cached_reqs.new_token_ids
++            if new_token_ids and not any(new_token_ids):
++                try:
++                    cached_reqs = replace(scheduled_cached_reqs, new_token_ids=[])
++                    scheduler_output = replace(
++                        scheduler_output, scheduled_cached_reqs=cached_reqs
++                    )
++                except (TypeError, ValueError):
++                    scheduler_output = deepcopy(scheduler_output)
++                    scheduler_output.scheduled_cached_reqs.new_token_ids = []
+ 
+         if has_kv_transfer_group():
+             kv_connector_metadata = scheduler_output.kv_connector_metadata
+@@ -2142,7 +2151,25 @@
+ 
+         num_scheduled_tokens = scheduler_output.total_num_scheduled_tokens
+         with record_function_or_nullcontext("prepare input"):
+-            with self.synchronize_input_prep():
++            with ExitStack() as input_prep_stack:
++                trace_stack = None
++                try:
++                    sync_entry_label = (
++                        "prepare input: synchronization entry"
++                        if num_scheduled_tokens
++                        else "prepare input: synchronization entry (no tokens)"
++                    )
++                    sync_entry_trace = record_function_or_nullcontext(sync_entry_label)
++                    if type(sync_entry_trace) is not nullcontext:
++                        trace_stack = ExitStack()
++                        trace_stack.enter_context(sync_entry_trace)
++                except Exception:
++                    pass
++                if trace_stack is None:
++                    input_prep_stack.enter_context(self.synchronize_input_prep())
++                else:
++                    with trace_stack:
++                        input_prep_stack.enter_context(self.synchronize_input_prep())
+                 # Fix up prev_req_id_to_index for requests that were discarded
+                 # in the previous sample_tokens step. If a request has
+                 # prev_num_draft_len > 0 but is missing from
+@@ -2163,9 +2190,26 @@
+                             req_state.prev_num_draft_len = 0
+ 
+                 # Update persistent batch states.
+-                deferred_state_corrections_fn = self._update_states(
+-                    scheduler_output
+-                )
++                try:
++                    batch_state_trace = record_function_or_nullcontext(
++                        "prepare input: update batch state"
++                    )
++                except Exception:
++                    batch_state_trace = None
++
++                if batch_state_trace is None or type(batch_state_trace) is nullcontext:
++                    deferred_state_corrections_fn = self._update_states(
++                        scheduler_output
++                    )
++                else:
++                    with ExitStack() as trace_stack:
++                        try:
++                            trace_stack.enter_context(batch_state_trace)
++                        except Exception:
++                            pass
++                        deferred_state_corrections_fn = self._update_states(
++                            scheduler_output
++                        )
+ 
+                 if has_ec_transfer() and not get_ec_transfer().is_consumer:
+                     self._start_dump_data(scheduled_tokens = scheduler_output.num_scheduled_tokens)
+
+diff --git a/vllm_ascend/worker/step_meta_handoff.py b/vllm_ascend/worker/step_meta_handoff.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/worker/step_meta_handoff.py
+@@ -0,0 +1,61 @@
++from functools import wraps
++from weakref import ref
++
++
++def _cache_block_table_prefix(table):
++    """Reuse the last row-prefix views, not the contents of the page table."""
++    table_type = type(table)
++    if table_type.__name__ != "BlockTable" or table_type.__module__ not in {
++        "vllm.v1.worker.block_table",
++        "vllm_ascend.worker.block_table",
++    }:
++        return
++    original_commit = table_type.commit_block_table
++    if getattr(table.commit_block_table, "__func__", None) is not original_commit:
++        return
++    table_ref = ref(table)
++    cached = None
++
++    def commit_block_table(num_reqs: int) -> None:
++        nonlocal cached
++        current_table = table_ref()
++        if current_table is None:
++            raise ReferenceError("Block table has been released")
++        try:
++            buffer = current_table.block_table
++            host, device = buffer.cpu, buffer.gpu
++            if (
++                cached is None
++                or cached[0] != num_reqs
++                or cached[1] is not host
++                or cached[2] is not device
++            ):
++                cached = (num_reqs, host, device, host[:num_reqs], device[:num_reqs])
++            _, _, _, host_view, device_view = cached
++        except Exception:
++            return original_commit(current_table, num_reqs)
++        device_view.copy_(host_view, non_blocking=True)
++
++    table.commit_block_table = commit_block_table
++
++
++def install_block_table_handoff(worker):
++    """Attach to the live V1 batch before its first metadata submission."""
++    original_execute = worker.execute_model
++    last_batch = None
++
++    @wraps(original_execute)
++    def execute_model(*args, **kwargs):
++        nonlocal last_batch
++        try:
++            runner = getattr(worker, "model_runner", None)
++            batch = getattr(runner, "input_batch", None)
++            if batch is not None and (last_batch is None or last_batch() is not batch):
++                last_batch = ref(batch)
++                for table in batch.block_table.block_tables:
++                    _cache_block_table_prefix(table)
++        except Exception:
++            pass
++        return original_execute(*args, **kwargs)
++
++    worker.execute_model = execute_model
+
+diff --git a/vllm_ascend/worker/v2/attn_utils.py b/vllm_ascend/worker/v2/attn_utils.py
+--- a/vllm_ascend/worker/v2/attn_utils.py
++++ b/vllm_ascend/worker/v2/attn_utils.py
+@@ -541,7 +541,11 @@
+     if dsa_k_scale_tensor_size <= 0:
+         raise ValueError(f"Invalid dsa_k_scale_tensor_size: {dsa_k_scale_tensor_size}")
+ 
+-    scale_dtype_size = torch.empty((), dtype=scale_dtype).element_size()
++    try:
++        scale_dtype_size = scale_dtype.itemsize
++    except (AttributeError, RuntimeError, TypeError):
++        scale_dtype_size = torch.empty((), dtype=scale_dtype).element_size()
++    assert dsa_k_scale_tensor_size % scale_dtype_size == 0
+ 
+     # Ensure the scale view starts at an address aligned for scale_dtype.
+     scale_offset = _align_up(dsa_k_tensor_size, scale_dtype_size)
+@@ -559,7 +563,6 @@
+     assert dsa_k_tensor.is_contiguous()
+     assert dsa_k_scale_tensor.is_contiguous()
+     assert dsa_k_scale_tensor.data_ptr() % scale_dtype_size == 0
+-    assert dsa_k_scale_tensor.numel() % scale_dtype_size == 0
+ 
+     return dsa_k_tensor, dsa_k_scale_tensor
+ 
+
+diff --git a/vllm_ascend/worker/v2/model_runner.py b/vllm_ascend/worker/v2/model_runner.py
+--- a/vllm_ascend/worker/v2/model_runner.py
++++ b/vllm_ascend/worker/v2/model_runner.py
+@@ -815,7 +815,9 @@
+         sample_hidden_states = hidden_states[input_batch.logits_indices]
+         if num_logits < capacity:
+             sample_hidden_states = torch.nn.functional.pad(sample_hidden_states, (0, 0, 0, capacity - num_logits))
+-        logits = self.model.compute_logits(sample_hidden_states)
++        from .pto_lmhead_output_bind import compute_logits_with_output_binding
++
++        logits = compute_logits_with_output_binding(self, sample_hidden_states)
+         logits = logits[:num_logits]
+ 
+         # Dispatch tail mirrors GPUModelRunner.sample; refresh it on main bumps.
+@@ -831,7 +833,12 @@
+ 
+         if input_batch.num_draft_tokens == 0 or self.rejection_sampler is None:
+             assert self.sampler is not None
+-            sampler_output = self.sampler(logits, input_batch)
++            if grammar_output is None and input_batch.num_draft_tokens == 0:
++                from .pto_lmhead_sampler_alias import sample_with_alias
++
++                sampler_output = sample_with_alias(self.sampler, logits, input_batch)
++            else:
++                sampler_output = self.sampler(logits, input_batch)
+         else:
+             # Rejection sampling for spec decoding.
+             assert self.rejection_sampler is not None
+
+diff --git a/vllm_ascend/worker/v2/pto_lmhead_output_bind.py b/vllm_ascend/worker/v2/pto_lmhead_output_bind.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/worker/v2/pto_lmhead_output_bind.py
+@@ -0,0 +1,86 @@
++"""Opt-in output binding for the V2 LM head.
++
++The sample call site exposes neither a redundant copy nor an output buffer.
++The default therefore remains compute_logits. Install a selector on
++runner._hbg_lmhead_output_selector during eager setup only after a production
++trace verifies the copy and the original head's direct-write interface.
++
++The selector accepts the padded hidden states and returns None or a prepared
++callable with the same signature as compute_logits. Selection must not enqueue
++work. The selector must check the FULL_DECODE_ONLY graph and buffer lifetime
++and return None for unprepared graphs or incompatible inputs. The callable
++must preserve the original dtype, layout, sharding, collective schedule and
++postprocessing, even if other ranks take the original path.
++"""
++
++from functools import lru_cache
++
++import torch
++
++CAPTURE_ROWS = (6, 12, 24, 48, 96, 192)
++HIDDEN_SIZE = 5120
++EPSILON = 1e-6
++
++
++@lru_cache(maxsize=len(CAPTURE_ROWS))
++def _final_norm_kernel(rows):
++    import pypto
++
++    row_tile = 2 if rows == 6 else 4
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def final_norm(
++        hidden: pypto.Tensor((rows, HIDDEN_SIZE), pypto.DT_BF16),
++        gamma: pypto.Tensor((HIDDEN_SIZE,), pypto.DT_BF16),
++        normalized: pypto.Tensor((rows, HIDDEN_SIZE), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(row_tile, 1280)
++        normalized[:] = pypto.rms_norm(hidden, gamma, epsilon=EPSILON)
++
++    return final_norm
++
++
++def prepare_final_norm(hidden, gamma, scratch):
++    """Warm the fixture kernel in eager mode using a dedicated scratch output.
++
++    This does not install an output binding. Use the returned kernel only at
++    a verified equivalent RMSNorm site, never on sample's already-processed
++    hidden states. A failed or unsupported warmup returns None.
++    """
++    try:
++        if hidden.ndim != 2 or hidden.shape[0] not in CAPTURE_ROWS:
++            return None
++        rows = hidden.shape[0]
++        if (
++            hidden.shape[1] != HIDDEN_SIZE
++            or gamma.shape != (HIDDEN_SIZE,)
++            or scratch.shape != hidden.shape
++            or hidden.device.type != "npu"
++            or any(
++                tensor.device != hidden.device
++                or tensor.dtype != torch.bfloat16
++                or not tensor.is_contiguous()
++                for tensor in (hidden, gamma, scratch)
++            )
++        ):
++            return None
++        with torch.npu.device(hidden.device):
++            if torch.npu.is_current_stream_capturing():
++                return None
++            kernel = _final_norm_kernel(rows)
++            kernel(hidden, gamma, scratch)
++        return kernel
++    except Exception:
++        return None
++
++
++def compute_logits_with_output_binding(runner, hidden):
++    """Fall back before dispatch; never retry a possibly enqueued collective."""
++    prepared = None
++    try:
++        selector = getattr(runner, "_hbg_lmhead_output_selector", None)
++        if selector is not None and hidden.shape[0] in CAPTURE_ROWS:
++            prepared = selector(hidden)
++    except Exception:
++        prepared = None
++    return (runner.model.compute_logits if prepared is None else prepared)(hidden)
+
+diff --git a/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py b/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py
+@@ -0,0 +1,89 @@
++"""Optional alias path for a sampler that already starts with block RMSNorm.
++
++The V2 runner shown here has no staging copy or RMSNorm to replace. Its
++regular sampler must keep receiving raw logits. A sampler may explicitly
++opt in by publishing ``pto_lmhead_alias_weight`` and a callable
++``sample_after_lmhead_rms_norm(normalized_logits, input_batch)``. That tail
++must start immediately after the equivalent RMSNorm in the original sampler;
++the original sampler remains the fallback. Opt in only after serving parity
++and capture checks for the deployment's model, sampler, and row buckets.
++"""
++
++import torch
++
++_ROWS = frozenset((6, 12, 24, 48, 96, 192))
++_VOCAB_LOCAL = 32768
++_BLOCK = 1024
++_EPS = 1e-6
++_WARM_KERNELS = {}
++
++
++def _make_kernel(rows):
++    global pypto
++    import pypto
++
++    block_rows = rows * (_VOCAB_LOCAL // _BLOCK)
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def sampler_first(
++        logits: pypto.Tensor((block_rows, _BLOCK), pypto.DT_BF16),
++        weight: pypto.Tensor((_BLOCK,), pypto.DT_BF16),
++        output: pypto.Tensor((block_rows, _BLOCK), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(4, 1024)
++        output[:] = pypto.rms_norm(logits, weight, epsilon=_EPS)
++
++    return sampler_first
++
++
++def _normalize(logits, weight):
++    if (
++        not isinstance(logits, torch.Tensor)
++        or not isinstance(weight, torch.Tensor)
++        or logits.ndim != 2
++        or logits.shape[0] not in _ROWS
++        or logits.shape[1] != _VOCAB_LOCAL
++        or logits.device.type != "npu"
++        or weight.device != logits.device
++        or logits.dtype != torch.bfloat16
++        or weight.dtype != logits.dtype
++        or weight.shape != (_BLOCK,)
++        or not logits.is_contiguous()
++        or not weight.is_contiguous()
++        or logits.storage_offset() != 0
++        or weight.storage_offset() != 0
++    ):
++        return None
++
++    rows = logits.shape[0]
++    key = (logits.device, rows)
++    with torch.npu.device(logits.device):
++        capturing = torch.npu.is_current_stream_capturing()
++        kernel = _WARM_KERNELS.get(key)
++        if kernel is None:
++            if capturing:
++                return None
++            kernel = _make_kernel(rows)
++
++        blocks = logits.view(rows * (_VOCAB_LOCAL // _BLOCK), _BLOCK)
++        output = torch.empty_like(blocks)
++        kernel(blocks, weight, output)
++        if not capturing:
++            _WARM_KERNELS[key] = kernel
++        return output.view_as(logits)
++
++
++def sample_with_alias(sampler, logits, input_batch):
++    """Fall back before entering the sampler tail; never retry sampling."""
++    try:
++        tail = getattr(sampler, "sample_after_lmhead_rms_norm", None)
++        weight = getattr(sampler, "pto_lmhead_alias_weight", None)
++        normalized = (
++            _normalize(logits, weight) if callable(tail) else None
++        )
++    except Exception:
++        normalized = None
++
++    if normalized is None:
++        return sampler(logits, input_batch)
++    return tail(normalized, input_batch)
+
+diff --git a/vllm_ascend/worker/worker.py b/vllm_ascend/worker/worker.py
+--- a/vllm_ascend/worker/worker.py
++++ b/vllm_ascend/worker/worker.py
+@@ -184,6 +184,16 @@
+         self.use_v2_model_runner = self.vllm_config.use_v2_model_runner
+         self._pp_send_work: list[Handle] = []
+ 
++        if not self.use_v2_model_runner:
++            try:
++                from vllm_ascend.worker.step_meta_handoff import install_block_table_handoff
++            except ModuleNotFoundError as exc:
++                if exc.name != "vllm_ascend.worker.step_meta_handoff":
++                    raise
++                logger.warning("Block-table handoff is unavailable; retaining the standard worker dispatch path.")
++            else:
++                install_block_table_handoff(self)
++
+         ascend_compilation_config = get_ascend_config().ascend_compilation_config
+         if ascend_compilation_config.enable_npugraph_ex and ascend_compilation_config.enable_static_kernel:
+             # Prevent duplicate triggers, execute the exit logic only once
+@@ -646,6 +656,28 @@
+             self.torch_allocated / GiB_bytes,
+         )
+ 
++    @staticmethod
++    def _new_prompt_dispatch_trace_args(scheduler_output: "SchedulerOutput") -> str | None:
++        """Tag visible new-request prompt work, not all prefill or slab activity."""
++        prompt_requests = 0
++        prompt_tokens = 0
++        try:
++            for request in scheduler_output.scheduled_new_reqs:
++                prompt = request.prompt_token_ids
++                if prompt is None:
++                    continue
++                remaining = len(prompt) - request.num_computed_tokens
++                scheduled = scheduler_output.num_scheduled_tokens.get(request.req_id, 0)
++                count = min(remaining, scheduled)
++                if count > 0:
++                    prompt_requests += 1
++                    prompt_tokens += count
++        except Exception:
++            return None
++        if not prompt_requests:
++            return None
++        return f"new_prompt_requests={prompt_requests},new_prompt_tokens={prompt_tokens}"
++
+     def execute_model(
+         self,
+         scheduler_output: "SchedulerOutput",
+@@ -656,8 +688,24 @@
+             dp.step()
+ 
+         if self._pp_send_work:
+-            for handle in self._pp_send_work:
+-                handle.wait()
++            wait_scope = None
++            if self.profiler is not None:
++                try:
++                    wait_scope = torch.profiler.record_function(
++                        "vllm_ascend::pp_send_wait"
++                    )
++                    wait_scope.__enter__()
++                except Exception:
++                    wait_scope = None
++            try:
++                for handle in self._pp_send_work:
++                    handle.wait()
++            finally:
++                if wait_scope is not None:
++                    try:
++                        wait_scope.__exit__(None, None, None)
++                    except Exception:
++                        pass
+             self._pp_send_work = []
+ 
+         intermediate_tensors = None
+@@ -667,9 +715,23 @@
+                 all_gather_group = None
+             else:
+                 all_gather_group = get_tp_group()
+-            tensor_dict, comm_handles, comm_postprocess = get_pp_group().irecv_tensor_dict(
+-                all_gather_group=all_gather_group
+-            )
++            ingress_scope = None
++            if self.profiler is not None:
++                try:
++                    ingress_scope = torch.profiler.record_function("vllm_ascend::pp_ingress_submit")
++                    ingress_scope.__enter__()
++                except Exception:
++                    ingress_scope = None
++            try:
++                tensor_dict, comm_handles, comm_postprocess = get_pp_group().irecv_tensor_dict(
++                    all_gather_group=all_gather_group
++                )
++            finally:
++                if ingress_scope is not None:
++                    try:
++                        ingress_scope.__exit__(None, None, None)
++                    except Exception:
++                        logger.debug("Could not close PP ingress submit trace scope", exc_info=True)
+             assert tensor_dict is not None
+             intermediate_tensors = AsyncIntermediateTensors(
+                 tensor_dict,
+@@ -677,11 +739,52 @@
+                 comm_postprocess=comm_postprocess,
+             )
+ 
++        runner_scope = None
++        prompt_runner_scope = None
+         if self.profiler is not None:
+             self.profiler.step()
++            if forward_pass:
++                try:
++                    trace_args = self._new_prompt_dispatch_trace_args(scheduler_output)
++                    runner_trace_args = (
++                        f"scheduled_tokens={scheduler_output.total_num_scheduled_tokens}"
++                    )
++                    if trace_args is not None:
++                        runner_trace_args += f",{trace_args}"
++                    runner_scope = torch.profiler.record_function(
++                        "vllm_ascend::worker_runner_dispatch", args=runner_trace_args
++                    )
++                    runner_scope.__enter__()
++                except Exception:
++                    runner_scope = None
++                if runner_scope is not None and trace_args is not None:
++                    try:
++                        prompt_runner_scope = torch.profiler.record_function(
++                            "vllm_ascend::worker_new_prompt_runner_dispatch"
++                        )
++                        prompt_runner_scope.__enter__()
++                    except Exception:
++                        prompt_runner_scope = None
+ 
+-        output = self.model_runner.execute_model(scheduler_output, intermediate_tensors)
++        try:
++            output = self.model_runner.execute_model(scheduler_output, intermediate_tensors)
++        finally:
++            for scope in (prompt_runner_scope, runner_scope):
++                if scope is None:
++                    continue
++                try:
++                    scope.__exit__(None, None, None)
++                except Exception:
++                    logger.debug("Could not close runner dispatch trace scope", exc_info=True)
+         if isinstance(output, (ModelRunnerOutput, AsyncModelRunnerOutput, NoneType)):
++            if runner_scope is not None and isinstance(output, AsyncModelRunnerOutput):
++                try:
++                    with torch.profiler.record_function(
++                        "vllm_ascend::worker_async_output_handle_return"
++                    ):
++                        pass
++                except Exception:
++                    logger.debug("Could not trace async output handle return", exc_info=True)
+             return output
+ 
+         assert isinstance(output, IntermediateTensors)

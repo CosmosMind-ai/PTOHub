@@ -1,0 +1,10 @@
+{
+ "name": "decode_swiglu_quant_epilogue_seg",
+ "pto_us": 43.2,
+ "cann_baseline_us": 86.7,
+ "speedup_vs_cann": 2.0069,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

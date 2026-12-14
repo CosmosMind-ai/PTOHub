@@ -1,0 +1,10 @@
+{
+ "name": "mla_rope_concat_kvappend_chain",
+ "pto_us": 57.2,
+ "cann_baseline_us": 87.3,
+ "speedup_vs_cann": 1.5262,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

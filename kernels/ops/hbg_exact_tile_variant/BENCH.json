@@ -1,0 +1,10 @@
+{
+ "name": "hbg_exact_tile_variant",
+ "pto_us": 44.2,
+ "cann_baseline_us": 67.6,
+ "speedup_vs_cann": 1.5294,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

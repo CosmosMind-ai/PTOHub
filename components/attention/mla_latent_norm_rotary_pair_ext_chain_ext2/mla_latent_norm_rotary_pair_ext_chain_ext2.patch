@@ -1,0 +1,134 @@
+diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/deepseek_v41/indexer.py
+--- a/vllm_ascend/models/deepseek_v41/indexer.py
++++ b/vllm_ascend/models/deepseek_v41/indexer.py
+@@ -94,12 +94,14 @@
+         """Publish source-owned index K before latent is RoPE'd as long KV."""
+         if not self.owns_k or latent.shape[0] == 0:
+             return
++        from .pto_indexer_key_rotary import inplace_partial_rotary_mul
++
+         key = self.k_norm(self.wk(latent)).view(-1, 1, self.width)
+-        torch.ops._C_ascend.inplace_partial_rotary_mul(
++        inplace_partial_rotary_mul(
+             key.unsqueeze(1),
+             cos,
+             sin,
+             rotary_mode="interleave",
+             partial_slice=[self.width - self.rope_width, self.width],
+         )
+         key = key.squeeze(1)
+diff --git a/vllm_ascend/models/deepseek_v41/pto_indexer_key_rotary.py b/vllm_ascend/models/deepseek_v41/pto_indexer_key_rotary.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_indexer_key_rotary.py
+@@ -0,0 +1,100 @@
++"""PTO interleaved RoPE for projected index keys, not long-KV MLA.
++
++The indexer already performs projection and normalization and publishes a
++single quantized key per token. This patch replaces only its rotary operation;
++the half-paired MLA kernel and its replicated outputs are not interchangeable.
++"""
++
++import torch
++
++try:
++    import pypto
++except Exception:
++    pypto = None
++
++
++_BUCKETS = frozenset((6, 12, 24, 48, 96, 192))
++_ROPE = 64
++_HALF = _ROPE // 2
++_KERNELS = {}
++
++
++def _make_kernel(tokens):
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def rotate(
++        key: pypto.Tensor((tokens, _ROPE), pypto.DT_BF16),
++        cos: pypto.Tensor((tokens, _ROPE), pypto.DT_FP32),
++        sin: pypto.Tensor((tokens, _ROPE), pypto.DT_FP32),
++        out: pypto.Tensor((tokens, _ROPE), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(2, 32)
++        even = pypto.cast(key[:, :_HALF], pypto.DT_FP32)
++        odd = pypto.cast(key[:, _HALF:_ROPE], pypto.DT_FP32)
++        new_even = pypto.sub(
++            pypto.mul(even, cos[:, :_HALF]),
++            pypto.mul(odd, sin[:, :_HALF]),
++        )
++        new_odd = pypto.add(
++            pypto.mul(odd, cos[:, _HALF:_ROPE]),
++            pypto.mul(even, sin[:, _HALF:_ROPE]),
++        )
++        out[:, :_HALF] = pypto.cast(new_even, pypto.DT_BF16)
++        out[:, _HALF:_ROPE] = pypto.cast(new_odd, pypto.DT_BF16)
++
++    return rotate
++
++
++def _pack_pairs(tensor, tokens, dtype):
++    return (
++        tensor.view(tokens, _HALF, 2)
++        .transpose(1, 2)
++        .to(dtype=dtype, memory_format=torch.contiguous_format)
++        .contiguous()
++        .view(tokens, _ROPE)
++    )
++
++
++def _try_pto(key, cos, sin, rotary_mode, partial_slice):
++    if (
++        pypto is None
++        or rotary_mode != "interleave"
++        or key.ndim != 4
++        or key.device.type != "npu"
++        or key.dtype != torch.bfloat16
++        or not key.is_contiguous()
++    ):
++        return False
++    tokens, batch_axis, heads, width = key.shape
++    if (
++        tokens not in _BUCKETS
++        or (batch_axis, heads) != (1, 1)
++        or width < _ROPE
++        or tuple(partial_slice) != (width - _ROPE, width)
++    ):
++        return False
++    for operand in (cos, sin):
++        if (
++            operand.shape != (tokens, 1, 1, _ROPE)
++            or operand.device != key.device
++            or operand.dtype not in (torch.bfloat16, torch.float32)
++            or not operand.is_contiguous()
++        ):
++            return False
++
++    cache_key = (key.device, tokens)
++    kernel = _KERNELS.get(cache_key)
++    if kernel is None:
++        if torch.npu.is_current_stream_capturing():
++            return False
++        kernel = _make_kernel(tokens)
++
++    tail = key[:, 0, 0, width - _ROPE:]
++    packed_key = _pack_pairs(tail, tokens, torch.bfloat16)
++    packed_cos = _pack_pairs(cos, tokens, torch.float32)
++    packed_sin = _pack_pairs(sin, tokens, torch.float32)
++    result = torch.empty_like(packed_key)
++    kernel(packed_key, packed_cos, packed_sin, result)
++    tail.view(tokens, _HALF, 2).copy_(result.view(tokens, 2, _HALF).transpose(1, 2))
++    _KERNELS.setdefault(cache_key, kernel)
++    return True
++
++
++def inplace_partial_rotary_mul(key, cos, sin, *, rotary_mode, partial_slice):
++    try:
++        if _try_pto(key, cos, sin, rotary_mode, partial_slice):
++            return None
++    except Exception:
++        pass
++    return torch.ops._C_ascend.inplace_partial_rotary_mul(
++        key, cos, sin, rotary_mode=rotary_mode, partial_slice=partial_slice
++    )

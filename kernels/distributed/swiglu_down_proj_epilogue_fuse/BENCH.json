@@ -1,0 +1,10 @@
+{
+ "name": "swiglu_down_proj_epilogue_fuse",
+ "pto_us": 42.4,
+ "cann_baseline_us": 52.4,
+ "speedup_vs_cann": 1.2358,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

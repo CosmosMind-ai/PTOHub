@@ -1,0 +1,42 @@
+diff --git a/vllm_ascend/worker/model_runner_v1.py b/vllm_ascend/worker/model_runner_v1.py
+--- a/vllm_ascend/worker/model_runner_v1.py
++++ b/vllm_ascend/worker/model_runner_v1.py
+@@ -2085,6 +2085,8 @@ class NPUModelRunner(GPUModelRunner):
+         scheduler_output: "SchedulerOutput",
+         intermediate_tensors: IntermediateTensors | None = None,
+     ) -> ModelRunnerOutput | IntermediateTensors | None:
++        from contextlib import ExitStack, nullcontext
++
+         if vllm_version_is("0.27.1"):
+             if self.vllm_config.model_config.enable_return_routed_experts and self.routed_experts_initialized:
+                 self.routed_experts_capturer.clear_buffer()
+@@ -2163,9 +2165,26 @@ class NPUModelRunner(GPUModelRunner):
+                             req_state.prev_num_draft_len = 0
+ 
+                 # Update persistent batch states.
+-                deferred_state_corrections_fn = self._update_states(
+-                    scheduler_output
+-                )
++                try:
++                    batch_state_trace = record_function_or_nullcontext(
++                        "prepare input: update batch state"
++                    )
++                except Exception:
++                    batch_state_trace = None
++
++                if batch_state_trace is None or type(batch_state_trace) is nullcontext:
++                    deferred_state_corrections_fn = self._update_states(
++                        scheduler_output
++                    )
++                else:
++                    with ExitStack() as trace_stack:
++                        try:
++                            trace_stack.enter_context(batch_state_trace)
++                        except Exception:
++                            pass
++                        deferred_state_corrections_fn = self._update_states(
++                            scheduler_output
++                        )
+ 
+                 if has_ec_transfer() and not get_ec_transfer().is_consumer:
+                     self._start_dump_data(scheduled_tokens = scheduler_output.num_scheduled_tokens)

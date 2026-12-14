@@ -1,0 +1,10 @@
+{
+ "name": "replica_prompt_affinity",
+ "pto_us": 50.3,
+ "cann_baseline_us": 142.9,
+ "speedup_vs_cann": 2.841,
+ "maxdiff": 0.0078125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

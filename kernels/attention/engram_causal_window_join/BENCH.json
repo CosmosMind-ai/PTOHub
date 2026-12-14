@@ -1,0 +1,10 @@
+{
+ "name": "engram_causal_window_join",
+ "pto_us": 77.3,
+ "cann_baseline_us": 436.7,
+ "speedup_vs_cann": 5.6494,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

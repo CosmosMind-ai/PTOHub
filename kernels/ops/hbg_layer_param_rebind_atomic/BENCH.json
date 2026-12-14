@@ -1,0 +1,10 @@
+{
+ "name": "hbg_layer_param_rebind_atomic",
+ "pto_us": 46.1,
+ "cann_baseline_us": 81.6,
+ "speedup_vs_cann": 1.7701,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

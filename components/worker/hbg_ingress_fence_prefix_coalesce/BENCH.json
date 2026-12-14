@@ -1,0 +1,10 @@
+{
+ "name": "hbg_ingress_fence_prefix_coalesce",
+ "pto_us": 45.1,
+ "cann_baseline_us": 86.4,
+ "speedup_vs_cann": 1.92,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:51",
+ "protocol": "docs/measurement.md"
+}

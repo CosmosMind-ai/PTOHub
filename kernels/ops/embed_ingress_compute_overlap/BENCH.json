@@ -1,0 +1,10 @@
+{
+ "name": "embed_ingress_compute_overlap",
+ "pto_us": 1637.1,
+ "cann_baseline_us": 1742.2,
+ "speedup_vs_cann": 1.0642,
+ "maxdiff": 0.015625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

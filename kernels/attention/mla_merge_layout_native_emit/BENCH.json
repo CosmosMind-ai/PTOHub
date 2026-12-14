@@ -1,0 +1,10 @@
+{
+ "name": "mla_merge_layout_native_emit",
+ "pto_us": 109.7,
+ "cann_baseline_us": 124.4,
+ "speedup_vs_cann": 1.134,
+ "maxdiff": 0.0008116883116883117,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

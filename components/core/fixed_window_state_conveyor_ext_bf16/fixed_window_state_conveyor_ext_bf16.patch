@@ -1,0 +1,51 @@
+diff --git a/vllm_ascend/core/scheduler_profiling_chunk.py b/vllm_ascend/core/scheduler_profiling_chunk.py
+--- a/vllm_ascend/core/scheduler_profiling_chunk.py
++++ b/vllm_ascend/core/scheduler_profiling_chunk.py
+@@ -352,21 +352,42 @@
+             # Schedule newly needed KV blocks for the request.
+             with record_function_or_nullcontext("schedule: allocate_slots"):
++                ranked_preemptions = None
++                priority_preemptions = 0
+                 while True:
+                     new_blocks = self.kv_cache_manager.allocate_slots(
+                         request,
+                         num_new_tokens,
+                         num_lookahead_tokens=self.num_lookahead_tokens,
+                     )
+ 
+                     if new_blocks is not None:
+                         break
+ 
+                     if self.policy == SchedulingPolicy.PRIORITY:
+-                        preempted_req = max(
+-                            self.running,
+-                            key=lambda r: (r.priority, r.arrival_time),
+-                        )
+-                        self.running.remove(preempted_req)
++                        if priority_preemptions == 2:
++                            try:
++                                ranked_preemptions = iter(
++                                    sorted(
++                                        self.running,
++                                        key=lambda r: (r.priority, r.arrival_time),
++                                        reverse=True,
++                                    )
++                                )
++                            except Exception:
++                                ranked_preemptions = None
++                        priority_preemptions += 1
++                        if ranked_preemptions is not None:
++                            try:
++                                preempted_req = next(ranked_preemptions)
++                                self.running.remove(preempted_req)
++                            except Exception:
++                                ranked_preemptions = None
++                        if ranked_preemptions is None:
++                            preempted_req = max(
++                                self.running,
++                                key=lambda r: (r.priority, r.arrival_time),
++                            )
++                            self.running.remove(preempted_req)
+                         if preempted_req in scheduled_running_reqs:
+                             preempted_req_id = preempted_req.request_id
+                             scheduled_running_reqs.remove(preempted_req)

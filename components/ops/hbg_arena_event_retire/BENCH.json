@@ -1,0 +1,10 @@
+{
+ "name": "hbg_arena_event_retire",
+ "pto_us": 123.7,
+ "cann_baseline_us": 153.5,
+ "speedup_vs_cann": 1.24,
+ "maxdiff": null,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-05 23:11:33",
+ "protocol": "docs/measurement.md"
+}

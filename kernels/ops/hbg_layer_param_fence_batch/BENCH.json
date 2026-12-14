@@ -1,0 +1,10 @@
+{
+ "name": "hbg_layer_param_fence_batch",
+ "pto_us": 42.8,
+ "cann_baseline_us": 96.6,
+ "speedup_vs_cann": 2.257,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,10 @@
+{
+ "name": "vocab_fullprob_softmax",
+ "pto_us": 188.8,
+ "cann_baseline_us": 228.5,
+ "speedup_vs_cann": 1.2103,
+ "maxdiff": 3.5762786865234375e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

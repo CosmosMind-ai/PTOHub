@@ -1,0 +1,10 @@
+{
+ "name": "hbg_mla_split_capacity",
+ "pto_us": 60.5,
+ "cann_baseline_us": 69.7,
+ "speedup_vs_cann": 1.1521,
+ "maxdiff": 4.76837158203125e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

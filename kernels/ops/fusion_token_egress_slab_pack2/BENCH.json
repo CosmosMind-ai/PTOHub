@@ -1,0 +1,10 @@
+{
+ "name": "fusion_token_egress_slab_pack2",
+ "pto_us": 58.3,
+ "cann_baseline_us": 280.4,
+ "speedup_vs_cann": 4.8096,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

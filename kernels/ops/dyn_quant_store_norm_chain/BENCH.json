@@ -1,0 +1,10 @@
+{
+ "name": "dyn_quant_store_norm_chain",
+ "pto_us": 49.8,
+ "cann_baseline_us": 78.0,
+ "speedup_vs_cann": 1.5663,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

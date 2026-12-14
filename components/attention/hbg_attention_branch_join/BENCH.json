@@ -1,0 +1,10 @@
+{
+ "name": "hbg_attention_branch_join",
+ "pto_us": 73.3,
+ "cann_baseline_us": 76.8,
+ "speedup_vs_cann": 1.05,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:50",
+ "protocol": "docs/measurement.md"
+}

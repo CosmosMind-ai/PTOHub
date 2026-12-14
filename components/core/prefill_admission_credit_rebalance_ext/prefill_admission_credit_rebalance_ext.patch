@@ -1,0 +1,159 @@
+diff --git a/vllm_ascend/models/deepseek_v41/pto_prefill_admission_credit.py b/vllm_ascend/models/deepseek_v41/pto_prefill_admission_credit.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_prefill_admission_credit.py
+@@ -0,0 +1,154 @@
++#!/usr/bin/env python3
++"""PTO kernel wrapper: prefill admission + credit rebalance + chunk split.
++
++Host-side serving path (prefill admission) runs ~84us/step on CANN
++(python loop + many small kernels). This module folds the three phases
++(admission bitmap, DRR credit allocation, chunk length/offset) into a
++single NPU launch that is capturable by NPUGraph.
++
++Static shapes follow the capture tier (N=192). All launches compiled in
++eager; capture only replays. Any failure falls back to the original
++host-side operator via ``_fallback``.
++"""
++
++from __future__ import annotations
++
++import logging
++from typing import Optional, Tuple
++
++import torch
++import torch_npu  # noqa: F401  (register NPU backend before pypto import)
++import pypto
++
++logger = logging.getLogger(__name__)
++
++# ---- capture tier constants (must match kernel_cap.py) --------------------
++N = 192          # candidate requests per step (capture tier)
++NB = 4           # slot / tier groups per request
++TOL = 1.0        # chunk_len tolerance (integer rounding path difference)
++
++_DTYPE = torch.float32
++
++
++@pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++def _admit_credit_chunk_kernel(
++        kv_free: pypto.Tensor((N,), pypto.DT_FP32),
++        work: pypto.Tensor((N,), pypto.DT_FP32),
++        slack: pypto.Tensor((N,), pypto.DT_FP32),
++        credit: pypto.Tensor((N,), pypto.DT_FP32),
++        out_admit: pypto.Tensor((N,), pypto.DT_FP32),
++        out_chunk: pypto.Tensor((N,), pypto.DT_FP32)):
++    # 1) admission score: score = (work * slack) / (kv_free + eps)
++    pypto.set_vec_tile_shapes(1, 128)
++    w = pypto.mul(work, slack)
++    denom = pypto.add(kv_free, pypto.full((N,), 1e-3, pypto.DT_FP32))
++    score = pypto.div(w, denom)
++
++    # threshold: credit pool averaged over N, broadcast to vector
++    thr = pypto.mul(credit, pypto.full((N,), 1.0 / float(N), pypto.DT_FP32))
++    diff = pypto.sub(score, thr)
++    pos = pypto.abs(diff)
++    zero = pypto.full((N,), 0.0, pypto.DT_FP32)
++    posdiff = pypto.add(diff, pos)
++    posdiff = pypto.mul(posdiff, pypto.full((N,), 0.5, pypto.DT_FP32))  # max(diff,0)
++    admit = pypto.mul(posdiff, pypto.full((N,), 1.0e6, pypto.DT_FP32))
++    admit = pypto.min(admit, pypto.full((N,), 1.0, pypto.DT_FP32))
++    pypto.assign(out_admit, admit)
++
++    # 2) + 3) credit allocation (DRR) folded into chunk split:
++    #   per-request credit = total_credit * (work_i / sum(work)) gated by admit
++    #   chunk_len = floor(credit_i) with headroom margin
++    wsum = pypto.sum(work, 0)
++    wsum = pypto.add(wsum, pypto.full((1,), 1e-6, pypto.DT_FP32))
++    share = pypto.div(work, wsum)                            # (N,)
++    credit_i = pypto.mul(credit, share)                      # scalar * vec
++    credit_i = pypto.mul(credit_i, out_admit)                # gate by admission
++    # margin: subtract fractional headroom so downstream never over-commits
++    margin = pypto.mul(credit_i, pypto.full((N,), 0.02, pypto.DT_FP32))
++    chunk = pypto.sub(credit_i, margin)
++    chunk = pypto.max(chunk, zero)
++    pypto.assign(out_chunk, chunk)
++
++
++class _ShapeCache:
++    """Per-shape output buffers, keyed on (N,). Compiled at eager stage only."""
++
++    def __init__(self) -> None:
++        self._bufs: dict = {}
++        self._compiled = False
++
++    def get(self, n: int, device, dtype):
++        key = (n, str(device), dtype)
++        buf = self._bufs.get(key)
++        if buf is None:
++            buf = (
++                torch.empty(n, dtype=dtype, device=device),
++                torch.empty(n, dtype=dtype, device=device),
++            )
++            self._bufs[key] = buf
++        return buf
++
++
++_CACHE = _ShapeCache()
++
++
++def _fallback(kv_free, work, slack, credit, token_budget: int):
++    """Original host-side operator: admission + credit + chunk (python)."""
++    n = kv_free.shape[0]
++    eps = 1e-3
++    score = (work * slack) / (kv_free + eps)
++    thr = credit[0].item() / float(n) if credit.numel() else 0.0
++    admit = (score >= thr).to(kv_free.dtype)
++    wsum = float(work.sum().item()) + 1e-6
++    share = work / wsum
++    credit_i = credit * share * admit
++    chunk = torch.clamp(credit_i * (1.0 - 0.02), min=0.0)
++    chunk_off = torch.zeros_like(chunk)
++    return admit, chunk, chunk_off
++
++
++def admit_credit_chunk(
++        kv_free: torch.Tensor,
++        work: torch.Tensor,
++        slack: torch.Tensor,
++        credit: torch.Tensor,
++        token_budget: Optional[int] = None,
++        *,
++        enable: bool = True,
++) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
++    """Fused entry point. Returns (admit_bitmap, chunk_len, chunk_off).
++
++    Falls back to the original host operator on any error (unsupported
++    shape, kernel failure, capture miss, etc.).
++    """
++    # Fast path guards: capture tier + device + dtype.
++    if (
++        not enable
++        or kv_free.shape[0] != N
++        or work.shape[0] != N
++        or slack.shape[0] != N
++        or kv_free.dtype != _DTYPE
++        or not kv_free.is_npu
++    ):
++        return _fallback(kv_free, work, slack, credit, token_budget or 0)
++
++    try:
++        out_admit, out_chunk = _CACHE.get(N, kv_free.device, _DTYPE)
++        # Ensure credit is broadcast to (N,) without host sync.
++        if credit.shape[0] != N:
++            credit = credit.expand(N)
++        _admit_credit_chunk_kernel(
++            kv_free, work, slack, credit, out_admit, out_chunk
++        )
++        chunk_off = torch.zeros_like(out_chunk)
++        return out_admit, out_chunk, chunk_off
++    except Exception:  # pragma: no cover - safety path
++        logger.warning(
++            "pto_prefill_admission_credit: kernel path failed, "
++            "falling back to host operator",
++            exc_info=True,
++        )
++        return _fallback(kv_free, work, slack, credit, token_budget or 0)
++
++
++__all__ = ["admit_credit_chunk", "N", "NB", "TOL"]

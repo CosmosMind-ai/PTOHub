@@ -1,0 +1,57 @@
+diff --git a/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py b/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py
+--- a/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py
++++ b/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py
+@@ -12,10 +12,14 @@
++from time import monotonic
++
+ import torch
+ 
+ _ROWS = frozenset((6, 12, 24, 48, 96, 192))
+ _VOCAB_LOCAL = 32768
+ _BLOCK = 1024
+ _EPS = 1e-6
++_COLD_RETRY_SECONDS = 30.0
+ _WARM_KERNELS = {}
++_COLD_RETRY_AFTER = {}
+ 
+ 
+ def _make_kernel(rows):
+@@ -58,19 +62,32 @@
+     rows = logits.shape[0]
+     key = (logits.device, rows)
+     with torch.npu.device(logits.device):
+-        capturing = torch.npu.is_current_stream_capturing()
+         kernel = _WARM_KERNELS.get(key)
+-        if kernel is None:
+-            if capturing:
++        cold = kernel is None
++        if cold:
++            if torch.npu.is_current_stream_capturing():
+                 return None
+-            kernel = _make_kernel(rows)
++            retry_after = _COLD_RETRY_AFTER.get(key)
++            if retry_after is not None and monotonic() < retry_after:
++                return None
++            try:
++                kernel = _make_kernel(rows)
++            except Exception:
++                _COLD_RETRY_AFTER[key] = monotonic() + _COLD_RETRY_SECONDS
++                raise
+ 
+         blocks = logits.view(rows * (_VOCAB_LOCAL // _BLOCK), _BLOCK)
+         output = torch.empty_like(blocks)
+-        kernel(blocks, weight, output)
+-        if not capturing:
++        try:
++            kernel(blocks, weight, output)
++        except Exception:
++            if cold:
++                _COLD_RETRY_AFTER[key] = monotonic() + _COLD_RETRY_SECONDS
++            raise
++        if cold:
+             _WARM_KERNELS[key] = kernel
++            _COLD_RETRY_AFTER.pop(key, None)
+         return output.view_as(logits)
+ 
+ 
+ def sample_with_alias(sampler, logits, input_batch):

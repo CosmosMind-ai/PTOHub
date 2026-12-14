@@ -1,0 +1,10 @@
+{
+ "name": "engram_filter_state_roll",
+ "pto_us": 272.9,
+ "cann_baseline_us": 522.2,
+ "speedup_vs_cann": 1.9135,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

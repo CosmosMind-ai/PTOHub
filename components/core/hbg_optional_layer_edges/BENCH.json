@@ -1,0 +1,10 @@
+{
+ "name": "hbg_optional_layer_edges",
+ "pto_us": 53.9,
+ "cann_baseline_us": 176.3,
+ "speedup_vs_cann": 3.27,
+ "maxdiff": 0.00390625,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:48",
+ "protocol": "docs/measurement.md"
+}

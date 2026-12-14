@@ -1,0 +1,10 @@
+{
+ "name": "moe_aligned_expert_residual",
+ "pto_us": 48.2,
+ "cann_baseline_us": 67.9,
+ "speedup_vs_cann": 1.4087,
+ "maxdiff": 0.001953125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

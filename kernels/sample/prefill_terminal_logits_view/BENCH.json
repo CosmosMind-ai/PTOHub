@@ -1,0 +1,10 @@
+{
+ "name": "prefill_terminal_logits_view",
+ "pto_us": 30.3,
+ "cann_baseline_us": 32.6,
+ "speedup_vs_cann": 1.0759,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

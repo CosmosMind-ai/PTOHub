@@ -1,0 +1,10 @@
+{
+ "name": "mla_lse_merge_empty_tail",
+ "pto_us": 96.7,
+ "cann_baseline_us": 209.8,
+ "speedup_vs_cann": 2.17,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:53",
+ "protocol": "docs/measurement.md"
+}

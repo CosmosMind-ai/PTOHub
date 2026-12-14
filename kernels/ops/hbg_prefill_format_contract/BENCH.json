@@ -1,0 +1,10 @@
+{
+ "name": "hbg_prefill_format_contract",
+ "pto_us": 772.7,
+ "cann_baseline_us": 1238.8,
+ "speedup_vs_cann": 1.6032,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

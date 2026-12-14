@@ -1,0 +1,10 @@
+{
+ "name": "mla_fold_head_wavefront",
+ "pto_us": 300.1,
+ "cann_baseline_us": 368.6,
+ "speedup_vs_cann": 1.2283,
+ "maxdiff": 0.0009765625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,10 @@
+{
+ "name": "mla_latent_norm_rope_concat2",
+ "pto_us": 62.2,
+ "cann_baseline_us": 78.4,
+ "speedup_vs_cann": 1.2605,
+ "maxdiff": 0.001953125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

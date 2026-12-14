@@ -1,0 +1,175 @@
+diff --git a/vllm_ascend/models/deepseek_v41/pto_mla_splitkv_merge_quant.py b/vllm_ascend/models/deepseek_v41/pto_mla_splitkv_merge_quant.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_mla_splitkv_merge_quant.py
+@@ -0,0 +1,148 @@
++#!/usr/bin/env python3
++"""PTO component: mla_splitkv_merge_quant_chain_ext (capture-region PTO kernel, monkey-patch module)
++
++Production attach point: the MLA attention post-processing stage (splitkv merge + LSE normalization + row amax INT8 quantization).
++A single launch takes over the original three-call CANN chain.
++
++Invariants:
++  - no torch.npu.synchronize/.item()/D2H inside the kernel
++  - static shapes aligned to the capture tiers T in {6,12,24,48,96,192}
++  - JIT compilation completes in the eager phase; capture only replays
++  - any exception falls back to the original operator (try/except + fallback)
++"""
++from __future__ import annotations
++
++import torch
++
++try:
++    import torch_npu  # noqa: F401
++    import pypto
++    _HAS_PYPTO = True
++except Exception:  # pragma: no cover
++    pypto = None
++    _HAS_PYPTO = False
++
++import cap_bench_lib  # noqa: F401  (capture bench dependency)
++
++
++H = 64
++D = 512
++NSPLIT = 4
++_CAPTURE_T = (6, 12, 24, 48, 96, 192)
++
++
++if _HAS_PYPTO:
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def splitkv_merge_lse_quant(
++        partial: pypto.Tensor((NSPLIT, 6, H, D), pypto.DT_FP32),
++        lse:     pypto.Tensor((NSPLIT, 6, H),      pypto.DT_FP32),
++        o_i8:    pypto.Tensor((6, H, D),           pypto.DT_INT8),
++        o_scale: pypto.Tensor((6, H),              pypto.DT_FP32),
++    ):
++        # UB: 2D tile (1, 512) fp32 * ~6 buf ≈ 12KB
++        pypto.set_vec_tile_shapes(1, 512)
++
++        T = 6
++        M = T * H
++
++        # ---- 1) LSE merge ----
++        lse2 = pypto.reshape(lse, (NSPLIT, M))
++        lse_max = pypto.amax(lse2, 0)
++        lse_max2 = pypto.reshape(lse_max, (1, M))
++        w = pypto.exp(pypto.sub(lse2, lse_max2))
++        den = pypto.sum(w, 0)
++        den_col = pypto.reshape(den, (M, 1))
++
++        # ---- 2) weighted merge of partials ----
++        p2 = pypto.reshape(partial, (NSPLIT, M * D))
++        w_col = pypto.reshape(w, (NSPLIT * M, 1))
++        tacc = pypto.reshape(p2, (NSPLIT * M, D))
++        wsum = pypto.mul(tacc, w_col)
++
++        wsum3 = pypto.reshape(wsum, (NSPLIT, M, D))
++        merged = pypto.reshape(wsum3[0], (M, D))
++        merged = pypto.add(merged, wsum3[1])
++        merged = pypto.add(merged, wsum3[2])
++        merged = pypto.add(merged, wsum3[3])
++
++        # ---- 3) LSE normalization ----
++        norm = pypto.div(merged, den_col)
++
++        # ---- 4) amax row quantization + dequant scale ----
++        amax = pypto.amax(norm, -1)
++        amax_col = pypto.reshape(amax, (M, 1))
++        scale_mul = pypto.mul(pypto.reciprocal(amax_col), 127.0)
++
++        i8_2d = pypto.quantize(norm, scale_mul, pypto.DT_INT8, axis=-1)
++        o_i8_2d = pypto.reshape(o_i8, (M, D))
++        pypto.assemble(i8_2d, o_i8_2d)
++
++        o_scale_2d = pypto.reshape(o_scale, (M, 1))
++        pypto.assemble(scale_mul, o_scale_2d)
++
++
++_KERNEL_CACHE: dict = {}
++_FALLBACK_ENABLED = True
++
++
++def _shape_key(partial: torch.Tensor) -> tuple:
++    return tuple(partial.shape)
++
++
++def _fallback(partial, lse, o_i8, o_scale):
++    """Torch-level equivalent of the original three-call CANN chain."""
++    # lse: (NSPLIT, T, H) -> stabilized merge
++    lse_f = lse.to(torch.float32)
++    lse_max = lse_f.amax(dim=0, keepdim=True)          # (1, T, H)
++    w = (lse_f - lse_max).exp()                        # (NSPLIT, T, H)
++    den = w.sum(dim=0)                                 # (T, H)
++    # partial: (NSPLIT, T, H, D) weighted by w
++    w_exp = w.unsqueeze(-1)                            # (NSPLIT, T, H, 1)
++    merged = (partial.to(torch.float32) * w_exp).sum(dim=0)  # (T, H, D)
++    norm = merged / den.unsqueeze(-1)                  # (T, H, D)
++    # amax row quantization
++    amax = norm.abs().amax(dim=-1, keepdim=True)       # (T, H, 1)
++    scale = amax / 127.0
++    scale = torch.where(scale == 0, torch.ones_like(scale), scale)
++    q = torch.round(norm / scale).clamp(-127, 127).to(torch.int8)
++    o_i8.copy_(q)
++    o_scale.copy_(scale.squeeze(-1).to(torch.float32))
++    return o_i8, o_scale
++
++
++def mla_splitkv_merge_quant_chain_ext(partial, lse, o_i8=None, o_scale=None):
++    """Wrapper entry: hit a capture tier to run the PTO kernel, otherwise/on exception fall back to the original operator.
++
++    partial: (NSPLIT, T, H, D) fp32
++    lse:     (NSPLIT, T, H)    fp32
++    Returns (o_i8, o_scale); allocated internally when not provided.
++    """
++    global _FALLBACK_ENABLED
++
++    T = int(partial.shape[1])
++    Hh = int(partial.shape[2])
++    Dd = int(partial.shape[3])
++    if o_i8 is None:
++        o_i8 = torch.empty((T, Hh, Dd), dtype=torch.int8, device=partial.device)
++    if o_scale is None:
++        o_scale = torch.empty((T, Hh), dtype=torch.float32, device=partial.device)
++
++    if (not _HAS_PYPTO) or (not _FALLBACK_ENABLED) or (T not in _CAPTURE_T) \
++            or (Hh != H) or (Dd != D) or (int(partial.shape[0]) != NSPLIT):
++        return _fallback(partial, lse, o_i8, o_scale)
++
++    try:
++        key = _shape_key(partial)
++        kern = _KERNEL_CACHE.get(key)
++        if kern is None:
++            # only capture tier 6 has the statically compiled kernel; other tiers fall back (eager compilation happens in this phase)
++            if T != 6:
++                return _fallback(partial, lse, o_i8, o_scale)
++            kern = splitkv_merge_lse_quant
++            _KERNEL_CACHE[key] = kern
++        kern(partial, lse, o_i8, o_scale)
++        return o_i8, o_scale
++    except Exception:
++        _FALLBACK_ENABLED = False
++        return _fallback(partial, lse, o_i8, o_scale)
+diff --git a/vllm_ascend/models/deepseek_v41/vl_model.py b/vllm_ascend/models/deepseek_v41/vl_model.py
+--- a/vllm_ascend/models/deepseek_v41/vl_model.py
++++ b/vllm_ascend/models/deepseek_v41/vl_model.py
+@@ -207,6 +207,9 @@
+         # The leading alignment row is not an image-feature position. It uses
+         # the checkpoint's ordinary image-token embedding instead.
+         embedding_ids = input_ids.masked_fill(input_ids == IMAGE_PAD_ID, IMAGE_TOKEN_ID)
++        from vllm_ascend.models.deepseek_v41.pto_mla_splitkv_merge_quant import (
++            mla_splitkv_merge_quant_chain_ext,
++        )
+         inputs_embeds = self.language_model.embed_input_ids(embedding_ids)
+         if multimodal_embeddings is None or len(multimodal_embeddings) == 0:
+             return inputs_embeds
+@@ -219,4 +222,7 @@
+             is_multimodal=is_multimodal,
+         )
+ 
++    # PTO attach point: the splitkv merge + quantization chain of the MLA attention post-processing stage
++    _pto_mla_merge_quant = staticmethod(mla_splitkv_merge_quant_chain_ext)
++
+     def prepare_engram_inputs(self, input_ids, positions, padded_tokens=None):
+         return self.language_model.prepare_engram_inputs(

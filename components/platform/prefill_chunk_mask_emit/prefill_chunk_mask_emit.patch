@@ -1,0 +1,163 @@
+diff --git a/vllm_ascend/device/pto_prefill_chunk_mask_emit.py b/vllm_ascend/device/pto_prefill_chunk_mask_emit.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/device/pto_prefill_chunk_mask_emit.py
+@@ -0,0 +1,106 @@
++"""Opt-in PTO producer for a verified dense prefill mask.
++
++The large-head causal branch uses sparse_mode=3, not the dense mask ABI
++below, and stays on CANN. A dense-mask producer must explicitly attach a
++prepared binding; shape and dtype alone do not establish mask semantics.
++"""
++
++from functools import lru_cache
++
++import pypto
++import torch
++
++QUERY_ROWS, KEY_COLS = 256, 4096
++CAPTURE_BUCKETS = frozenset((6, 12, 24, 48, 96, 192))
++
++
++@pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++def emit_mask(
++    row_pos: pypto.Tensor((QUERY_ROWS, 1), pypto.DT_FP32),
++    col_pos: pypto.Tensor((1, KEY_COLS), pypto.DT_FP32),
++    offset: pypto.Tensor((1, 1), pypto.DT_FP32),
++    q_valid: pypto.Tensor((1, 1), pypto.DT_FP32),
++    kv_valid: pypto.Tensor((1, 1), pypto.DT_FP32),
++    out: pypto.Tensor((QUERY_ROWS, KEY_COLS), pypto.DT_FP16),
++):
++    pypto.set_vec_tile_shapes(8, 512)
++    causal_stop = pypto.add(pypto.add(row_pos, offset), 1.0)
++    excess = pypto.sub(causal_stop, kv_valid)
++    clipped_stop = pypto.sub(
++        causal_stop, pypto.mul(pypto.add(excess, pypto.abs(excess)), 0.5)
++    )
++    row_delta = pypto.sub(row_pos, q_valid)
++    row_sign = pypto.sub(pypto.abs(row_delta), pypto.abs(pypto.add(row_delta, 1.0)))
++    row_keep = pypto.mul(pypto.add(row_sign, 1.0), 0.5)
++    row_stop = pypto.mul(clipped_stop, row_keep)
++    col_delta = pypto.sub(col_pos, row_stop)
++    col_sign = pypto.sub(pypto.abs(pypto.add(col_delta, 1.0)), pypto.abs(col_delta))
++    out[:] = pypto.cast(pypto.mul(pypto.add(col_sign, 1.0), 0.5), pypto.DT_FP16)
++
++
++@lru_cache(maxsize=1)
++def _kernel_for_shape(shape):
++    if shape != (QUERY_ROWS, KEY_COLS):
++        raise ValueError(f"Unvalidated PTO mask shape: {shape}")
++    return emit_mask
++
++
++class PreparedDenseMask:
++    """Graph-owned binding, built in eager before attaching it to metadata.
++
++    The bucket is the enclosing graph's token count, not the mask row count.
++    The producer must verify the dense ND ABI and 1=blocked polarity, keep
++    this binding alive through graph destruction, and update its FP32 scalar
++    inputs in place before replay. Do not share a binding across in-flight
++    graphs; keep the original mask available for synchronous fallback.
++    """
++
++    def __init__(self, bucket, reference, offset, q_valid, kv_valid):
++        if bucket not in CAPTURE_BUCKETS or torch.npu.is_current_stream_capturing():
++            raise ValueError("PTO mask preparation requires an eager capture bucket")
++        if (
++            reference.device.type != "npu"
++            or reference.shape != (QUERY_ROWS, KEY_COLS)
++            or reference.dtype != torch.float16
++            or not reference.is_contiguous()
++        ):
++            raise ValueError("Expected a contiguous NPU FP16 [256, 4096] mask")
++        device = reference.device
++        scalars = (offset, q_valid, kv_valid)
++        if any(
++            tensor.device != device
++            or tensor.shape != (1, 1)
++            or tensor.dtype != torch.float32
++            or not tensor.is_contiguous()
++            for tensor in scalars
++        ):
++            raise ValueError("Expected contiguous FP32 [1, 1] device scalars")
++        rows = torch.arange(QUERY_ROWS, device=device, dtype=torch.float32).view(-1, 1)
++        cols = torch.arange(KEY_COLS, device=device, dtype=torch.float32).view(1, -1)
++        fp16_mask = torch.empty_like(reference)
++        self._bool_mask = torch.empty_like(reference, dtype=torch.bool)
++        self.reference = reference
++        self._kernel = _kernel_for_shape(tuple(reference.shape))
++        self._tensors = (rows, cols, *scalars, fp16_mask)
++        self._args = tuple(pypto.from_torch(tensor) for tensor in self._tensors)
++        self.emit()
++
++    def emit(self):
++        self._kernel(*self._args)
++        self._bool_mask.copy_(self._tensors[-1])
++        return self._bool_mask
++
++
++def fusion_attention_with_pto_mask(original_op, metadata, **kwargs):
++    """Use a prepared binding when supplied; replay itself does not run Python."""
++    mask = kwargs["atten_mask"]
++    if kwargs["sparse_mode"] == 0 and mask is not None:
++        try:
++            prepared = getattr(metadata, "pto_prefill_chunk_mask", None)
++            if isinstance(prepared, PreparedDenseMask) and prepared.reference is mask:
++                return original_op(**{**kwargs, "atten_mask": prepared.emit()})
++        except Exception:
++            pass
++    if mask is not None and mask.dtype not in (torch.bool, torch.uint8):
++        kwargs["atten_mask"] = mask.bool()
++    return original_op(**kwargs)
+diff --git a/vllm_ascend/device/utils.py b/vllm_ascend/device/utils.py
+--- a/vllm_ascend/device/utils.py
++++ b/vllm_ascend/device/utils.py
+@@ -27,5 +27,13 @@
++try:
++    from vllm_ascend.device.pto_prefill_chunk_mask_emit import (
++        fusion_attention_with_pto_mask,
++    )
++except Exception:
++    fusion_attention_with_pto_mask = None
++
++
+ def npu_large_head_prefill_attention(
+     query: torch.Tensor,
+     key: torch.Tensor,
+     value: torch.Tensor,
+     attn_metadata: Any,
+@@ -56,24 +64,29 @@
+     sparse_mode = 3 if attn_metadata.causal else 0
+     pre_tokens = SWA_INT_MAX
+     next_tokens = 0 if attn_metadata.causal else SWA_INT_MAX
+     attn_mask = attn_metadata.attn_mask
+-    if attn_mask is not None and attn_mask.dtype not in (torch.bool, torch.uint8):
+-        attn_mask = attn_mask.bool()
+-    attn_output = torch_npu.npu_fusion_attention(
++    attention_kwargs = dict(
+         query=query,
+         key=key,
+         value=value,
+         head_num=num_heads,
+         input_layout="TND",
+         atten_mask=attn_mask,
+         scale=scale,
+         pre_tockens=pre_tokens,
+         next_tockens=next_tokens,
+         actual_seq_qlen=attn_metadata.actual_seq_lengths_q,
+         actual_seq_kvlen=actual_seq_lengths_kv,
+         sparse_mode=sparse_mode,
+-    )[0]
+-    return attn_output, None
++    )
++    if fusion_attention_with_pto_mask is not None:
++        result = fusion_attention_with_pto_mask(
++            torch_npu.npu_fusion_attention, attn_metadata, **attention_kwargs
++        )
++        return result[0], None
++    if attn_mask is not None and attn_mask.dtype not in (torch.bool, torch.uint8):
++        attention_kwargs["atten_mask"] = attn_mask.bool()
++    return torch_npu.npu_fusion_attention(**attention_kwargs)[0], None
+ 
+ 
+ def _get_large_head_prefill_kv(

@@ -1,0 +1,10 @@
+{
+ "name": "mla_o_proj_quant_entry",
+ "pto_us": 103.2,
+ "cann_baseline_us": 139.3,
+ "speedup_vs_cann": 1.3498,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

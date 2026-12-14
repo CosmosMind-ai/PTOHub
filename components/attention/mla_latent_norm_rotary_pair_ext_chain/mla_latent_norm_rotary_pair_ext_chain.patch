@@ -1,0 +1,133 @@
+diff --git a/vllm_ascend/models/deepseek_v41/pto_indexer_rotary.py b/vllm_ascend/models/deepseek_v41/pto_indexer_rotary.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_indexer_rotary.py
+@@ -0,0 +1,108 @@
++"""PTO specialization for the indexer's source-owned K rotation.
++
++This call site has projected, normalized K but no Q or latent RMSNorm weight.
++Only the K branch is hooked here; the benchmark's fused chain is not used.
++"""
++
++import torch
++
++
++_CAPTURE_ROWS = frozenset((6, 12, 24, 48, 96, 192))
++_ROTARY_WIDTH = 64
++_WARMED = {}
++
++
++def _build_kernel(rows):
++    import pypto
++
++    shape = (rows, _ROTARY_WIDTH // 2)
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def kernel(
++        even: pypto.Tensor(shape, pypto.DT_BF16),
++        odd: pypto.Tensor(shape, pypto.DT_BF16),
++        cos_even: pypto.Tensor(shape, pypto.DT_FP32),
++        cos_odd: pypto.Tensor(shape, pypto.DT_FP32),
++        sin_even: pypto.Tensor(shape, pypto.DT_FP32),
++        sin_odd: pypto.Tensor(shape, pypto.DT_FP32),
++        out_even: pypto.Tensor(shape, pypto.DT_BF16),
++        out_odd: pypto.Tensor(shape, pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(2, 32)
++        even_fp32 = pypto.cast(even, pypto.DT_FP32)
++        odd_fp32 = pypto.cast(odd, pypto.DT_FP32)
++        out_even[:] = pypto.cast(
++            pypto.sub(pypto.mul(even_fp32, cos_even), pypto.mul(odd_fp32, sin_even)),
++            pypto.DT_BF16,
++        )
++        out_odd[:] = pypto.cast(
++            pypto.add(pypto.mul(odd_fp32, cos_odd), pypto.mul(even_fp32, sin_odd)),
++            pypto.DT_BF16,
++        )
++
++    return kernel, pypto.from_torch
++
++
++def partial_rotary_mul(tensor, cos, sin, *, rotary_mode, partial_slice):
++    try:
++        if _try_pto(tensor, cos, sin, rotary_mode, partial_slice):
++            return
++    except Exception:
++        pass
++    return torch.ops._C_ascend.inplace_partial_rotary_mul(
++        tensor, cos, sin, rotary_mode=rotary_mode, partial_slice=partial_slice
++    )
++
++
++def _try_pto(tensor, cos, sin, rotary_mode, partial_slice):
++    if (
++        rotary_mode != "interleave"
++        or tensor.device.type != "npu"
++        or tensor.dtype != torch.bfloat16
++        or tensor.ndim != 4
++        or tensor.shape[1:3] != (1, 1)
++        or not tensor.is_contiguous()
++    ):
++        return False
++    rows, _, _, width = tensor.shape
++    if rows not in _CAPTURE_ROWS or width < _ROTARY_WIDTH or tuple(partial_slice) != (width - _ROTARY_WIDTH, width):
++        return False
++    for table in (cos, sin):
++        if (
++            table.device != tensor.device
++            or table.dtype not in (torch.float32, torch.bfloat16)
++            or table.shape not in (
++                (rows, _ROTARY_WIDTH),
++                (rows, 1, _ROTARY_WIDTH),
++                (rows, 1, 1, _ROTARY_WIDTH),
++            )
++        ):
++            return False
++
++    signature = (tensor.device, rows)
++    capturing = torch.npu.is_current_stream_capturing()
++    entry = _WARMED.get(signature)
++    if entry is None:
++        if capturing:
++            return False
++        entry = _build_kernel(rows)
++    kernel, from_torch = entry
++
++    tail = tensor[:, 0, 0, width - _ROTARY_WIDTH:]
++    cos = cos.reshape(rows, _ROTARY_WIDTH)
++    sin = sin.reshape(rows, _ROTARY_WIDTH)
++    inputs = (
++        tail[:, 0::2].contiguous(),
++        tail[:, 1::2].contiguous(),
++        cos[:, 0::2].to(torch.float32).contiguous(),
++        cos[:, 1::2].to(torch.float32).contiguous(),
++        sin[:, 0::2].to(torch.float32).contiguous(),
++        sin[:, 1::2].to(torch.float32).contiguous(),
++    )
++    out_even = torch.empty_like(inputs[0])
++    out_odd = torch.empty_like(inputs[1])
++    kernel(*(from_torch(arg) for arg in (*inputs, out_even, out_odd)))
++    tail.copy_(torch.stack((out_even, out_odd), dim=-1).flatten(1))
++    if not capturing:
++        _WARMED[signature] = entry
++    return True
+diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/deepseek_v41/indexer.py
+--- a/vllm_ascend/models/deepseek_v41/indexer.py
++++ b/vllm_ascend/models/deepseek_v41/indexer.py
+@@ -93,13 +93,15 @@
+     def update_keys(self, latent, slots, cos, sin):
+         """Publish source-owned index K before latent is RoPE'd as long KV."""
+         if not self.owns_k or latent.shape[0] == 0:
+             return
++        from .pto_indexer_rotary import partial_rotary_mul
++
+         key = self.k_norm(self.wk(latent)).view(-1, 1, self.width)
+-        torch.ops._C_ascend.inplace_partial_rotary_mul(
++        partial_rotary_mul(
+             key.unsqueeze(1),
+             cos,
+             sin,
+             rotary_mode="interleave",
+             partial_slice=[self.width - self.rope_width, self.width],
+         )
+         key = key.squeeze(1)

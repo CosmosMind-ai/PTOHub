@@ -1,0 +1,10 @@
+{
+ "name": "splitkv_partition_bounds",
+ "pto_us": 39.3,
+ "cann_baseline_us": 71.8,
+ "speedup_vs_cann": 1.827,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

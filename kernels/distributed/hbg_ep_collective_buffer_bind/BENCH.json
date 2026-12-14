@@ -1,0 +1,10 @@
+{
+ "name": "hbg_ep_collective_buffer_bind",
+ "pto_us": 198.4,
+ "cann_baseline_us": 208.7,
+ "speedup_vs_cann": 1.0519,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

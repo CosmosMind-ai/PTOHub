@@ -1,0 +1,121 @@
+diff --git a/vllm_ascend/models/deepseek_v41/pto_hbg_attention_branch_join.py b/vllm_ascend/models/deepseek_v41/pto_hbg_attention_branch_join.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_hbg_attention_branch_join.py
+@@ -0,0 +1,94 @@
++"""Static PTO RMSNorm for DeepSeek V4.1 graph buckets.
++
++Only the RMSNorm from the fork/join benchmark is used here. Serving retains
++its existing stream scheduling, cache writes, and attention computation.
++"""
++
++from threading import Lock
++
++import torch
++import torch_npu
++
++try:
++    import pypto
++except Exception:
++    pypto = None
++
++_WIDTH = 512
++_EPS = 1e-6
++_BUCKETS = (6, 12, 24, 48, 96, 192)
++_ROWS = frozenset(_BUCKETS) | frozenset(tokens * 64 for tokens in _BUCKETS)
++_READY = {}
++_WARMUP_LOCK = Lock()
++
++
++def _make_kernel(rows):
++    tile_rows = 2 if rows % 4 else 4
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def rms_norm(
++        source: pypto.Tensor((rows, _WIDTH), pypto.DT_BF16),
++        weight: pypto.Tensor((_WIDTH,), pypto.DT_BF16),
++        result: pypto.Tensor((rows, _WIDTH), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(tile_rows, 512)
++        result[:] = pypto.rms_norm(source, weight, epsilon=_EPS)
++
++    return rms_norm
++
++
++def _launch(kernel, source, weight, rows):
++    flat = source.view(rows, _WIDTH)
++    result = torch.empty_like(flat)
++    kernel(pypto.from_torch(flat), pypto.from_torch(weight), pypto.from_torch(result))
++    return result.view_as(source)
++
++
++def _try_pto(source, weight, epsilon):
++    if (
++        pypto is None
++        or epsilon != _EPS
++        or source.device.type != "npu"
++        or weight.device != source.device
++        or source.dtype != torch.bfloat16
++        or weight.dtype != torch.bfloat16
++        or source.ndim < 2
++        or source.shape[-1] != _WIDTH
++        or weight.shape != (_WIDTH,)
++        or not source.is_contiguous()
++        or not weight.is_contiguous()
++        or (torch.is_grad_enabled() and (source.requires_grad or weight.requires_grad))
++    ):
++        return None
++
++    rows = source.numel() // _WIDTH
++    if rows not in _ROWS or torch.npu.current_device() != source.device.index:
++        return None
++
++    key = (source.device, rows)
++    kernel = _READY.get(key)
++    if kernel is not None:
++        return _launch(kernel, source, weight, rows)
++    if torch.npu.is_current_stream_capturing():
++        return None
++
++    with _WARMUP_LOCK:
++        kernel = _READY.get(key)
++        if kernel is None:
++            kernel = _make_kernel(rows)
++            result = _launch(kernel, source, weight, rows)
++            _READY[key] = kernel
++            return result
++
++    return _launch(kernel, source, weight, rows)
++
++
++def rms_norm(source, weight, *, epsilon):
++    """Use CANN for unsupported inputs, cold captures, and PTO launch errors."""
++    try:
++        result = _try_pto(source, weight, epsilon)
++    except Exception:
++        result = None
++    if result is not None:
++        return result
++    return torch_npu.npu_rms_norm(source, weight, epsilon=epsilon)[0]
+diff --git a/vllm_ascend/models/deepseek_v41/compressor.py b/vllm_ascend/models/deepseek_v41/compressor.py
+--- a/vllm_ascend/models/deepseek_v41/compressor.py
++++ b/vllm_ascend/models/deepseek_v41/compressor.py
+@@ -9,7 +9,8 @@
+ from torch import nn
+ 
+ from vllm_ascend.attention.dsa_v41 import DeepseekV41CacheLayer
+ from vllm_ascend.core.deepseek_v41 import STATE_RING_ROWS, DeepseekV41CompressorStateSpec
++from .pto_hbg_attention_branch_join import rms_norm as pto_rms_norm
+ 
+ 
+ def _read(config: Any, name: str) -> Any:
+@@ -53,8 +54,8 @@ class DeepseekV41RMSNorm(nn.Module):
+         self.weight = nn.Parameter(torch.ones(width, dtype=torch.bfloat16))
+         self.eps = eps
+ 
+     def forward(self, x):
+-        return torch_npu.npu_rms_norm(x, self.weight, epsilon=self.eps)[0]
++        return pto_rms_norm(x, self.weight, epsilon=self.eps)
+ 
+ 
+ class DeepseekV41Compressor(nn.Module):

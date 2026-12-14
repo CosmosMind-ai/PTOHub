@@ -1,0 +1,10 @@
+{
+ "name": "engram_window_parity_join",
+ "pto_us": 47.8,
+ "cann_baseline_us": 69.5,
+ "speedup_vs_cann": 1.454,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

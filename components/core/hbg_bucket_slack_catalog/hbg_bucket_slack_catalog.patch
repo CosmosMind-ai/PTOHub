@@ -1,0 +1,24 @@
+diff --git a/vllm_ascend/core/batch_job_aware_scheduler.py b/vllm_ascend/core/batch_job_aware_scheduler.py
+--- a/vllm_ascend/core/batch_job_aware_scheduler.py
++++ b/vllm_ascend/core/batch_job_aware_scheduler.py
+@@ -314,8 +314,19 @@
+ 
+     def peek_best_fit_request(self, search_prefill_length: int) -> Request | None:
+-        """Find best-fit request from bucket based on available token count."""
++        """Find the best-fit request for the available token count.
++
++        An exact match skips the host-side binary search without changing
++        bucket selection or FIFO order.
++        """
++        try:
++            exact_queue = self._bucket.get(search_prefill_length)
++            if exact_queue:
++                return exact_queue[0]
++        except Exception:
++            pass
++
+         if self.is_empty() or not self._bucket or not self._sorted_lengths:
+             return None
+ 
+         idx = bisect.bisect_right(self._sorted_lengths, search_prefill_length)
+         if idx > 0:

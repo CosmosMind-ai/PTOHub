@@ -1,0 +1,45 @@
+diff --git a/vllm_ascend/device_allocator/sleep_mem_optimized.py b/vllm_ascend/device_allocator/sleep_mem_optimized.py
+--- a/vllm_ascend/device_allocator/sleep_mem_optimized.py
++++ b/vllm_ascend/device_allocator/sleep_mem_optimized.py
+@@ -73,9 +73,17 @@ class AclGraphSleepWakeupManager:
+     def clear_attention_workspaces(params) -> None:
+         if params is None:
+             return
+-        for num_tokens in params.workspaces:
+-            params.workspaces[num_tokens] = None
++        workspaces = params.workspaces
++        if type(workspaces) is dict:
++            try:
++                workspaces.update(dict.fromkeys(workspaces))
++            except Exception:
++                pass
++            else:
++                return
++        for num_tokens in workspaces:
++            workspaces[num_tokens] = None
+ 
+     @classmethod
+     def clear_all_attention_workspaces(cls) -> None:
+         cls.clear_attention_workspaces(acl_graph._graph_params)
+@@ -88,11 +96,21 @@ class AclGraphSleepWakeupManager:
+             return
+         for graph_field in fields(params):
+             attr_dict = getattr(params, graph_field.name, None)
+             if not isinstance(attr_dict, MutableMapping):
+                 continue
++            if type(attr_dict) is dict:
++                try:
++                    replacements = {
++                        num_tokens: [] for num_tokens, value in attr_dict.items() if isinstance(value, list)
++                    }
++                    attr_dict.update(replacements)
++                except Exception:
++                    pass
++                else:
++                    continue
+             for num_tokens, value in attr_dict.items():
+                 if isinstance(value, list):
+                     attr_dict[num_tokens] = []
+ 
+     @classmethod
+     def reset_all_graph_params(cls) -> None:

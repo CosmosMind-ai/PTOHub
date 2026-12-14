@@ -1,0 +1,10 @@
+{
+ "name": "mla_norm_rope_kvstore_seg",
+ "pto_us": 49.9,
+ "cann_baseline_us": 264.0,
+ "speedup_vs_cann": 5.2906,
+ "maxdiff": 0.015625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

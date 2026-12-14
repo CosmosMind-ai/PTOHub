@@ -1,0 +1,10 @@
+{
+ "name": "engram_parallel_branch_join",
+ "pto_us": 1199.9,
+ "cann_baseline_us": 1640.4,
+ "speedup_vs_cann": 1.3671,
+ "maxdiff": 0.015625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

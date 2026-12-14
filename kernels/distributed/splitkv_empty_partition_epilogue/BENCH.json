@@ -1,0 +1,10 @@
+{
+ "name": "splitkv_empty_partition_epilogue",
+ "pto_us": 70.8,
+ "cann_baseline_us": 143.3,
+ "speedup_vs_cann": 2.024,
+ "maxdiff": 1.9816609153622267e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

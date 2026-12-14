@@ -1,0 +1,10 @@
+{
+ "name": "decode_moe_combine_residual",
+ "pto_us": 70.0,
+ "cann_baseline_us": 76.3,
+ "speedup_vs_cann": 1.09,
+ "maxdiff": 0.00390625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

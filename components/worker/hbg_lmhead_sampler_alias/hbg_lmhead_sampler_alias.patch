@@ -1,0 +1,112 @@
+diff --git a/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py b/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py
+@@ -0,0 +1,89 @@
++"""Optional alias path for a sampler that already starts with block RMSNorm.
++
++The V2 runner shown here has no staging copy or RMSNorm to replace. Its
++regular sampler must keep receiving raw logits. A sampler may explicitly
++opt in by publishing ``pto_lmhead_alias_weight`` and a callable
++``sample_after_lmhead_rms_norm(normalized_logits, input_batch)``. That tail
++must start immediately after the equivalent RMSNorm in the original sampler;
++the original sampler remains the fallback. Opt in only after serving parity
++and capture checks for the deployment's model, sampler, and row buckets.
++"""
++
++import torch
++
++_ROWS = frozenset((6, 12, 24, 48, 96, 192))
++_VOCAB_LOCAL = 32768
++_BLOCK = 1024
++_EPS = 1e-6
++_WARM_KERNELS = {}
++
++
++def _make_kernel(rows):
++    global pypto
++    import pypto
++
++    block_rows = rows * (_VOCAB_LOCAL // _BLOCK)
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def sampler_first(
++        logits: pypto.Tensor((block_rows, _BLOCK), pypto.DT_BF16),
++        weight: pypto.Tensor((_BLOCK,), pypto.DT_BF16),
++        output: pypto.Tensor((block_rows, _BLOCK), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(4, 1024)
++        output[:] = pypto.rms_norm(logits, weight, epsilon=_EPS)
++
++    return sampler_first
++
++
++def _normalize(logits, weight):
++    if (
++        not isinstance(logits, torch.Tensor)
++        or not isinstance(weight, torch.Tensor)
++        or logits.ndim != 2
++        or logits.shape[0] not in _ROWS
++        or logits.shape[1] != _VOCAB_LOCAL
++        or logits.device.type != "npu"
++        or weight.device != logits.device
++        or logits.dtype != torch.bfloat16
++        or weight.dtype != logits.dtype
++        or weight.shape != (_BLOCK,)
++        or not logits.is_contiguous()
++        or not weight.is_contiguous()
++        or logits.storage_offset() != 0
++        or weight.storage_offset() != 0
++    ):
++        return None
++
++    rows = logits.shape[0]
++    key = (logits.device, rows)
++    with torch.npu.device(logits.device):
++        capturing = torch.npu.is_current_stream_capturing()
++        kernel = _WARM_KERNELS.get(key)
++        if kernel is None:
++            if capturing:
++                return None
++            kernel = _make_kernel(rows)
++
++        blocks = logits.view(rows * (_VOCAB_LOCAL // _BLOCK), _BLOCK)
++        output = torch.empty_like(blocks)
++        kernel(blocks, weight, output)
++        if not capturing:
++            _WARM_KERNELS[key] = kernel
++        return output.view_as(logits)
++
++
++def sample_with_alias(sampler, logits, input_batch):
++    """Fall back before entering the sampler tail; never retry sampling."""
++    try:
++        tail = getattr(sampler, "sample_after_lmhead_rms_norm", None)
++        weight = getattr(sampler, "pto_lmhead_alias_weight", None)
++        normalized = (
++            _normalize(logits, weight) if callable(tail) else None
++        )
++    except Exception:
++        normalized = None
++
++    if normalized is None:
++        return sampler(logits, input_batch)
++    return tail(normalized, input_batch)
+diff --git a/vllm_ascend/worker/v2/model_runner.py b/vllm_ascend/worker/v2/model_runner.py
+--- a/vllm_ascend/worker/v2/model_runner.py
++++ b/vllm_ascend/worker/v2/model_runner.py
+@@ -831,8 +831,13 @@
+ 
+         if input_batch.num_draft_tokens == 0 or self.rejection_sampler is None:
+             assert self.sampler is not None
+-            sampler_output = self.sampler(logits, input_batch)
++            if grammar_output is None and input_batch.num_draft_tokens == 0:
++                from .pto_lmhead_sampler_alias import sample_with_alias
++
++                sampler_output = sample_with_alias(self.sampler, logits, input_batch)
++            else:
++                sampler_output = self.sampler(logits, input_batch)
+         else:
+             # Rejection sampling for spec decoding.
+             assert self.rejection_sampler is not None
+             assert self.speculator is not None

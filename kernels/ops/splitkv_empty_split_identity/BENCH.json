@@ -1,0 +1,10 @@
+{
+ "name": "splitkv_empty_split_identity",
+ "pto_us": 174.8,
+ "cann_baseline_us": 262.1,
+ "speedup_vs_cann": 1.4994,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,10 @@
+{
+ "name": "apt_sampler_penalty_topk_t96_chain_minp",
+ "pto_us": 376.0,
+ "cann_baseline_us": 612.0,
+ "speedup_vs_cann": 1.6277,
+ "maxdiff": 8.193805115297437e-06,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

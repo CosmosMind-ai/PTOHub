@@ -1,0 +1,10 @@
+{
+ "name": "hbg_residual_copy_elision",
+ "pto_us": 181.3,
+ "cann_baseline_us": 382.4,
+ "speedup_vs_cann": 2.1092,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

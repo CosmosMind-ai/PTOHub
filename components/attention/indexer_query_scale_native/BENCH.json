@@ -1,0 +1,10 @@
+{
+ "name": "indexer_query_scale_native",
+ "pto_us": 44.8,
+ "cann_baseline_us": 63.0,
+ "speedup_vs_cann": 1.41,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:58",
+ "protocol": "docs/measurement.md"
+}

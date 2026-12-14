@@ -1,0 +1,10 @@
+{
+ "name": "engram_gate_residual_ingest",
+ "pto_us": 47.0,
+ "cann_baseline_us": 60.8,
+ "speedup_vs_cann": 1.2936,
+ "maxdiff": 6.103515625e-05,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

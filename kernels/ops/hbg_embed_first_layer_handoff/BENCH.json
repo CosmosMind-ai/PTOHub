@@ -1,0 +1,10 @@
+{
+ "name": "hbg_embed_first_layer_handoff",
+ "pto_us": 51.5,
+ "cann_baseline_us": 61.9,
+ "speedup_vs_cann": 1.2019,
+ "maxdiff": 0.0078125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

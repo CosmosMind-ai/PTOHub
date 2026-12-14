@@ -1,0 +1,19 @@
+diff --git a/vllm_ascend/profiling_config.py b/vllm_ascend/profiling_config.py
+--- a/vllm_ascend/profiling_config.py
++++ b/vllm_ascend/profiling_config.py
+@@ -211,8 +211,15 @@
+ - symbol: vllm_ascend.worker.model_runner_v1:NPUModelRunner._calc_spec_decode_metadata
+   min_version: "0.9.1"
+   domain: SpecDecode
+   name: NPUModelRunner._calc_spec_decode_metadata
++  attributes:
++  - name: draft_token_shape
++    expr: return | attr draft_token_ids | attr shape | str
++  - name: target_verify_index_shape
++    expr: return | attr target_logits_indices | attr shape | str
++  - name: bonus_verify_index_shape
++    expr: return | attr bonus_logits_indices | attr shape | str
+ - symbol: vllm_ascend.worker.model_runner_v1:NPUModelRunner._build_attn_state
+   min_version: "0.9.1"
+   domain: SpecDecode
+   name: NPUModelRunner._build_attn_state

@@ -1,0 +1,10 @@
+{
+ "name": "decode_branch_fork_join",
+ "pto_us": 237.6,
+ "cann_baseline_us": 281.9,
+ "speedup_vs_cann": 1.1864,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,10 @@
+{
+ "name": "hbg_glue_scratch_arena_mla_seg",
+ "pto_us": 51.1,
+ "cann_baseline_us": 203.4,
+ "speedup_vs_cann": 3.9804,
+ "maxdiff": 1.9073486328125e-06,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

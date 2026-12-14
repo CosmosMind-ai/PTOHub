@@ -1,0 +1,10 @@
+{
+ "name": "engram_shortconv_channel_cast_fuse",
+ "pto_us": 55.5,
+ "cann_baseline_us": 82.3,
+ "speedup_vs_cann": 1.4829,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

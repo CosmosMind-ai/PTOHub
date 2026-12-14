@@ -1,0 +1,10 @@
+{
+ "name": "hbg_splitkv_live_accumulator",
+ "pto_us": 125.4,
+ "cann_baseline_us": 154.5,
+ "speedup_vs_cann": 1.2321,
+ "maxdiff": 2.384185791015625e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

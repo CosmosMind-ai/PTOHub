@@ -1,0 +1,10 @@
+{
+ "name": "decode_cancel_compact_commit",
+ "pto_us": 46.8,
+ "cann_baseline_us": 61.8,
+ "speedup_vs_cann": 1.3205,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

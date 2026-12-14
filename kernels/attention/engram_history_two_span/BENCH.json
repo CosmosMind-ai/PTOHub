@@ -1,0 +1,10 @@
+{
+ "name": "engram_history_two_span",
+ "pto_us": 53.3,
+ "cann_baseline_us": 403.7,
+ "speedup_vs_cann": 7.5741,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,21 @@
+diff --git a/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py b/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py
+--- a/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py
++++ b/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py
+@@ -53,15 +53,14 @@
+     return True
+ 
+ 
+-_register_patterns = set()
++_register_patterns: set[tuple[type, str]] = set()
+ 
+ 
+ def check_and_register_fusion_pass(pattern_class: type, **kwargs):
+-    global _register_patterns
+     eps = kwargs.get("eps", 1e-6)
+-    pattern_key = str(pattern_class.__name__) + str(eps)
++    pattern_key = (pattern_class, str(eps))
+     if pattern_key in _register_patterns:
+         return
+ 
+     pattern = pattern_class(**kwargs)
+     try:

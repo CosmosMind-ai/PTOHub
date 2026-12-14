@@ -1,0 +1,10 @@
+{
+ "name": "moe_slot_weighted_finalize",
+ "pto_us": 72.8,
+ "cann_baseline_us": 85.8,
+ "speedup_vs_cann": 1.1786,
+ "maxdiff": 0.0078125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

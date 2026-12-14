@@ -1,0 +1,105 @@
+diff --git a/vllm_ascend/worker/v2/pto_lmhead_output_bind.py b/vllm_ascend/worker/v2/pto_lmhead_output_bind.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/worker/v2/pto_lmhead_output_bind.py
+@@ -0,0 +1,86 @@
++"""Opt-in output binding for the V2 LM head.
++
++The sample call site exposes neither a redundant copy nor an output buffer.
++The default therefore remains compute_logits. Install a selector on
++runner._hbg_lmhead_output_selector during eager setup only after a production
++trace verifies the copy and the original head's direct-write interface.
++
++The selector accepts the padded hidden states and returns None or a prepared
++callable with the same signature as compute_logits. Selection must not enqueue
++work. The selector must check the FULL_DECODE_ONLY graph and buffer lifetime
++and return None for unprepared graphs or incompatible inputs. The callable
++must preserve the original dtype, layout, sharding, collective schedule and
++postprocessing, even if other ranks take the original path.
++"""
++
++from functools import lru_cache
++
++import torch
++
++CAPTURE_ROWS = (6, 12, 24, 48, 96, 192)
++HIDDEN_SIZE = 5120
++EPSILON = 1e-6
++
++
++@lru_cache(maxsize=len(CAPTURE_ROWS))
++def _final_norm_kernel(rows):
++    import pypto
++
++    row_tile = 2 if rows == 6 else 4
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def final_norm(
++        hidden: pypto.Tensor((rows, HIDDEN_SIZE), pypto.DT_BF16),
++        gamma: pypto.Tensor((HIDDEN_SIZE,), pypto.DT_BF16),
++        normalized: pypto.Tensor((rows, HIDDEN_SIZE), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(row_tile, 1280)
++        normalized[:] = pypto.rms_norm(hidden, gamma, epsilon=EPSILON)
++
++    return final_norm
++
++
++def prepare_final_norm(hidden, gamma, scratch):
++    """Warm the fixture kernel in eager mode using a dedicated scratch output.
++
++    This does not install an output binding. Use the returned kernel only at
++    a verified equivalent RMSNorm site, never on sample's already-processed
++    hidden states. A failed or unsupported warmup returns None.
++    """
++    try:
++        if hidden.ndim != 2 or hidden.shape[0] not in CAPTURE_ROWS:
++            return None
++        rows = hidden.shape[0]
++        if (
++            hidden.shape[1] != HIDDEN_SIZE
++            or gamma.shape != (HIDDEN_SIZE,)
++            or scratch.shape != hidden.shape
++            or hidden.device.type != "npu"
++            or any(
++                tensor.device != hidden.device
++                or tensor.dtype != torch.bfloat16
++                or not tensor.is_contiguous()
++                for tensor in (hidden, gamma, scratch)
++            )
++        ):
++            return None
++        with torch.npu.device(hidden.device):
++            if torch.npu.is_current_stream_capturing():
++                return None
++            kernel = _final_norm_kernel(rows)
++            kernel(hidden, gamma, scratch)
++        return kernel
++    except Exception:
++        return None
++
++
++def compute_logits_with_output_binding(runner, hidden):
++    """Fall back before dispatch; never retry a possibly enqueued collective."""
++    prepared = None
++    try:
++        selector = getattr(runner, "_hbg_lmhead_output_selector", None)
++        if selector is not None and hidden.shape[0] in CAPTURE_ROWS:
++            prepared = selector(hidden)
++    except Exception:
++        prepared = None
++    return (runner.model.compute_logits if prepared is None else prepared)(hidden)
+diff --git a/vllm_ascend/worker/v2/model_runner.py b/vllm_ascend/worker/v2/model_runner.py
+--- a/vllm_ascend/worker/v2/model_runner.py
++++ b/vllm_ascend/worker/v2/model_runner.py
+@@ -815,7 +815,9 @@
+         sample_hidden_states = hidden_states[input_batch.logits_indices]
+         if num_logits < capacity:
+             sample_hidden_states = torch.nn.functional.pad(sample_hidden_states, (0, 0, 0, capacity - num_logits))
+-        logits = self.model.compute_logits(sample_hidden_states)
++        from .pto_lmhead_output_bind import compute_logits_with_output_binding
++
++        logits = compute_logits_with_output_binding(self, sample_hidden_states)
+         logits = logits[:num_logits]
+ 
+         # Dispatch tail mirrors GPUModelRunner.sample; refresh it on main bumps.

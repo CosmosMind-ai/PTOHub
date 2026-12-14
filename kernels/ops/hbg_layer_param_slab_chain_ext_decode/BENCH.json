@@ -1,0 +1,10 @@
+{
+ "name": "hbg_layer_param_slab_chain_ext_decode",
+ "pto_us": 85.0,
+ "cann_baseline_us": 91.9,
+ "speedup_vs_cann": 1.0812,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

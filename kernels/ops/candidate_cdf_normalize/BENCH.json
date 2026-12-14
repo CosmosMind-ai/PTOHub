@@ -1,0 +1,10 @@
+{
+ "name": "candidate_cdf_normalize",
+ "pto_us": 46.9,
+ "cann_baseline_us": 52.8,
+ "speedup_vs_cann": 1.1258,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

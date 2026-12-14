@@ -1,0 +1,10 @@
+{
+ "name": "mla_fold_contiguous_proj_bridge",
+ "pto_us": 78.0,
+ "cann_baseline_us": 85.5,
+ "speedup_vs_cann": 1.0962,
+ "maxdiff": 0.00390625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

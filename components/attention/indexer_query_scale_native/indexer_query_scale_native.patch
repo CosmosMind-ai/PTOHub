@@ -1,0 +1,126 @@
+diff --git a/vllm_ascend/models/deepseek_v41/pto_indexer_query_scale_native.py b/vllm_ascend/models/deepseek_v41/pto_indexer_query_scale_native.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_indexer_query_scale_native.py
+@@ -0,0 +1,104 @@
++"""Static PTO query quantization for DeepSeek V4.1 decode buckets."""
++
++from threading import Lock
++
++import torch
++
++
++_BUCKETS = frozenset((6, 12, 24, 48, 96, 192))
++_HEADS = 64
++_WIDTH = 128
++_RECIP_GUARD = 1.0e-36
++_KERNELS = {}
++_WARM_LOCK = Lock()
++
++
++def _make_kernel(rows):
++    global pypto
++    import pypto
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def indexer_query_scale_native(
++        query: pypto.Tensor((rows, _WIDTH), pypto.DT_BF16),
++        q_out: pypto.Tensor((rows, _WIDTH), pypto.DT_INT8),
++        scale_out: pypto.Tensor((rows, 1), pypto.DT_FP32),
++    ):
++        pypto.set_vec_tile_shapes(32, 128)
++        query_fp32 = pypto.cast(query, pypto.DT_FP32)
++        row_amax = pypto.amax(pypto.abs(query_fp32), -1)
++        safe_amax = pypto.add(row_amax, _RECIP_GUARD)
++        quant_multiplier = pypto.mul(pypto.reciprocal(safe_amax), 127.0)
++        q_out[:] = pypto.quantize(
++            query_fp32, quant_multiplier, pypto.DT_INT8, axis=-1
++        )
++        scale_out[:] = pypto.reshape(pypto.div(row_amax, 127.0), [rows, 1])
++
++    return indexer_query_scale_native
++
++
++def _launch(kernel, query):
++    tokens = query.shape[0]
++    rows = tokens * _HEADS
++    q_out = torch.empty(query.shape, device=query.device, dtype=torch.int8)
++    scale_out = torch.empty((tokens, _HEADS), device=query.device, dtype=torch.float32)
++    kernel(
++        query.view(rows, _WIDTH),
++        q_out.view(rows, _WIDTH),
++        scale_out.view(rows, 1),
++    )
++    return q_out, scale_out
++
++
++def _warm(key, query, reference):
++    with _WARM_LOCK:
++        if key in _KERNELS:
++            return
++        _KERNELS[key] = None
++        try:
++            tokens = query.shape[0]
++            q_ref, scale_ref = reference
++            if (
++                q_ref.shape != query.shape
++                or q_ref.dtype != torch.int8
++                or q_ref.device != query.device
++                or not q_ref.is_contiguous()
++                or scale_ref.shape != (tokens, _HEADS)
++                or scale_ref.dtype != torch.float32
++                or scale_ref.device != query.device
++                or not scale_ref.is_contiguous()
++            ):
++                return
++            kernel = _make_kernel(tokens * _HEADS)
++            _launch(kernel, query)
++        except Exception:
++            return
++        _KERNELS[key] = kernel
++
++
++def quantize_indexer_query_pto(query, fallback):
++    """Warm on the first eligible eager call; capture only warmed kernels."""
++    warm_key = None
++    try:
++        if (
++            query.device.type == "npu"
++            and query.dtype == torch.bfloat16
++            and query.ndim == 3
++            and query.shape[1:] == (_HEADS, _WIDTH)
++            and query.shape[0] in _BUCKETS
++            and query.is_contiguous()
++            and not query.requires_grad
++            and query.device.index == torch.npu.current_device()
++        ):
++            key = (query.device, query.shape[0])
++            if key in _KERNELS:
++                kernel = _KERNELS[key]
++                if kernel is not None:
++                    return _launch(kernel, query)
++            elif not torch.npu.is_current_stream_capturing():
++                warm_key = key
++    except Exception:
++        pass
++
++    reference = fallback(query)
++    if warm_key is not None:
++        _warm(warm_key, query, reference)
++    return reference
+diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/deepseek_v41/indexer.py
+--- a/vllm_ascend/models/deepseek_v41/indexer.py
++++ b/vllm_ascend/models/deepseek_v41/indexer.py
+@@ -202,7 +202,11 @@
+                 candidates = torch.full(candidate_shape, -1, dtype=torch.int32, device=query.device)
+             return selected, candidates
+ 
+-        quantized_query, query_scale = quantize_indexer_query(query)
++        from .pto_indexer_query_scale_native import quantize_indexer_query_pto
++
++        quantized_query, query_scale = quantize_indexer_query_pto(
++            query, quantize_indexer_query
++        )
+         weights = weights.to(torch.float16)
+         key, key_scale = source_cache
+         key_scale = key_scale.squeeze(-1)  # Preserve the Hybrid cache page stride.

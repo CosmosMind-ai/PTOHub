@@ -1,0 +1,10 @@
+{
+ "name": "hbg_bucket_slack_catalog",
+ "pto_us": 65.1,
+ "cann_baseline_us": 80.5,
+ "speedup_vs_cann": 1.24,
+ "maxdiff": 0.0078125,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:55",
+ "protocol": "docs/measurement.md"
+}

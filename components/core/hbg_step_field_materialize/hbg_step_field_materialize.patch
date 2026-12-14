@@ -1,0 +1,31 @@
+diff --git a/vllm_ascend/core/dyntra_lb_scheduler.py b/vllm_ascend/core/dyntra_lb_scheduler.py
+--- a/vllm_ascend/core/dyntra_lb_scheduler.py
++++ b/vllm_ascend/core/dyntra_lb_scheduler.py
+@@ -292,16 +292,23 @@
+     @staticmethod
+     def _scheduler_output_supports(field_name: str) -> bool:
+-        fields = getattr(SchedulerOutput, "__dataclass_fields__", {})
++        try:
++            fields = SchedulerOutput.__dataclass_fields__
++        except AttributeError:
++            fields = getattr(SchedulerOutput, "__dataclass_fields__", {})
+         return field_name in fields
+ 
+     def _has_pending_deliverable_output(self, request: Request) -> bool:
+-        if hasattr(request, "num_stale_output_tokens"):
+-            return request.num_stale_output_tokens > 0 and not request.drop_stale_output
++        try:
++            num_stale_output_tokens = request.num_stale_output_tokens
++        except AttributeError:
++            pass
++        else:
++            return num_stale_output_tokens > 0 and not request.drop_stale_output
+ 
+         # vLLM v0.26 tracks async work with num_in_flight_tokens. Only apply
+         # this fallback to requests paused by DyntraLB: regular preemption in
+         # that release has its own async_tokens_to_discard lifecycle.
+         return request.request_id in self._lb_paused_req_ids and getattr(request, "num_in_flight_tokens", 0) > 0
+ 
+     def _get_connector_computed_blocks(
+         self,
+         request: Request,

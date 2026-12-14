@@ -1,0 +1,10 @@
+{
+ "name": "engram_gate_cosine_apply",
+ "pto_us": 51.7,
+ "cann_baseline_us": 114.1,
+ "speedup_vs_cann": 2.207,
+ "maxdiff": 0.00390625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,10 @@
+{
+ "name": "hbg_decode_step_slab_reuse",
+ "pto_us": 38.6,
+ "cann_baseline_us": 56.5,
+ "speedup_vs_cann": 1.4637,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

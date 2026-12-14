@@ -1,0 +1,10 @@
+{
+ "name": "mla_splitkv_neutral_tile_fold",
+ "pto_us": 666.1,
+ "cann_baseline_us": 726.4,
+ "speedup_vs_cann": 1.0905,
+ "maxdiff": 0.003921568859368563,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

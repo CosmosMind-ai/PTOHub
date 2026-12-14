@@ -1,0 +1,10 @@
+{
+ "name": "shortconv_cast_residual_tile_fold",
+ "pto_us": 62.6,
+ "cann_baseline_us": 66.9,
+ "speedup_vs_cann": 1.0687,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

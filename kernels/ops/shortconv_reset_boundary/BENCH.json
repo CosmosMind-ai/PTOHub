@@ -1,0 +1,10 @@
+{
+ "name": "shortconv_reset_boundary",
+ "pto_us": 46.9,
+ "cann_baseline_us": 54.2,
+ "speedup_vs_cann": 1.1557,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

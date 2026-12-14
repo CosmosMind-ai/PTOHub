@@ -1,0 +1,30 @@
+diff --git a/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py b/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py
+--- a/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py
++++ b/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py
+@@ -41,19 +41,22 @@
+     heads, tokens, width = projected.shape
+     if tokens not in _CAPTURE_TOKENS or width not in (64, 128, 256, 512):
+         return None
+-    if not 0 < heads <= 128 or torch_npu.get_npu_format(projected) != _ND_FORMAT:
++    if not 0 < heads <= 128:
+         return None
+ 
+-    capturing = torch.npu.is_current_stream_capturing()
+     key = (projected.device, heads, tokens, width)
+     kernel = _WARMED_KERNELS.get(key)
+     cold = kernel is None
+     if cold:
+-        if capturing:
+-            return None
++        with torch.npu.device(projected.device):
++            if torch.npu.is_current_stream_capturing():
++                return None
++    if torch_npu.get_npu_format(projected) != _ND_FORMAT:
++        return None
++    if cold:
+         kernel = _build_kernel(heads, tokens, width)
+ 
+     destination = torch.empty(
+         (tokens, heads * width), device=projected.device, dtype=projected.dtype
+     )
+     if torch_npu.get_npu_format(destination) != _ND_FORMAT:

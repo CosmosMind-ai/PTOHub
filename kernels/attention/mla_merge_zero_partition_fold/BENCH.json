@@ -1,0 +1,10 @@
+{
+ "name": "mla_merge_zero_partition_fold",
+ "pto_us": 208.4,
+ "cann_baseline_us": 300.0,
+ "speedup_vs_cann": 1.4395,
+ "maxdiff": 0.0014534883666783571,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

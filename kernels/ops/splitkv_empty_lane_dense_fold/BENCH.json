@@ -1,0 +1,10 @@
+{
+ "name": "splitkv_empty_lane_dense_fold",
+ "pto_us": 91.0,
+ "cann_baseline_us": 101.5,
+ "speedup_vs_cann": 1.1154,
+ "maxdiff": 0.0022935778833925724,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

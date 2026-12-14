@@ -1,0 +1,10 @@
+{
+ "name": "mla_merge_projection_seam",
+ "pto_us": 78.1,
+ "cann_baseline_us": 104.9,
+ "speedup_vs_cann": 1.3431,
+ "maxdiff": 0.0078125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

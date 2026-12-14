@@ -1,0 +1,10 @@
+{
+ "name": "hbg_residual_buffer_coloring",
+ "pto_us": 159.8,
+ "cann_baseline_us": 319.5,
+ "speedup_vs_cann": 1.9994,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

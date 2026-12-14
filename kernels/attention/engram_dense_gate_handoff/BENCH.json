@@ -1,0 +1,10 @@
+{
+ "name": "engram_dense_gate_handoff",
+ "pto_us": 46.5,
+ "cann_baseline_us": 177.6,
+ "speedup_vs_cann": 3.8194,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

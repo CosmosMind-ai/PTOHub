@@ -1,0 +1,10 @@
+{
+ "name": "layer_scale_sideband_stream",
+ "pto_us": 1862.2,
+ "cann_baseline_us": 1989.4,
+ "speedup_vs_cann": 1.0683,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

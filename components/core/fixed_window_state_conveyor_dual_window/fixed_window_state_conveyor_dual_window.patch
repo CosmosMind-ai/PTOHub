@@ -1,0 +1,43 @@
+diff --git a/vllm_ascend/core/scheduler_profiling_chunk.py b/vllm_ascend/core/scheduler_profiling_chunk.py
+--- a/vllm_ascend/core/scheduler_profiling_chunk.py
++++ b/vllm_ascend/core/scheduler_profiling_chunk.py
+@@ -352,19 +352,35 @@
+             # Schedule newly needed KV blocks for the request.
+             with record_function_or_nullcontext("schedule: allocate_slots"):
++                priority_retries = 0
++                priority_candidates = None
+                 while True:
+                     new_blocks = self.kv_cache_manager.allocate_slots(
+                         request,
+                         num_new_tokens,
+                         num_lookahead_tokens=self.num_lookahead_tokens,
+                     )
+ 
+                     if new_blocks is not None:
+                         break
+ 
+                     if self.policy == SchedulingPolicy.PRIORITY:
+-                        preempted_req = max(
+-                            self.running,
+-                            key=lambda r: (r.priority, r.arrival_time),
+-                        )
++                        priority_retries += 1
++                        if priority_retries == 3 and len(self.running) >= 8:
++                            try:
++                                priority_candidates = iter(
++                                    sorted(
++                                        self.running,
++                                        key=lambda req: (req.priority, req.arrival_time),
++                                        reverse=True,
++                                    )
++                                )
++                            except Exception:
++                                priority_candidates = None
++                        preempted_req = next(priority_candidates, None) if priority_candidates is not None else None
++                        if preempted_req is None:
++                            preempted_req = max(
++                                self.running,
++                                key=lambda r: (r.priority, r.arrival_time),
++                            )
+                         self.running.remove(preempted_req)
+                         if preempted_req in scheduled_running_reqs:

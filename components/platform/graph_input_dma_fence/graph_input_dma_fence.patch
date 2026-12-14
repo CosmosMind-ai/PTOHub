@@ -1,0 +1,126 @@
+diff --git a/vllm_ascend/models/deepseek_v41/pto_graph_input_dma_fence.py b/vllm_ascend/models/deepseek_v41/pto_graph_input_dma_fence.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_graph_input_dma_fence.py
+@@ -0,0 +1,100 @@
++"""Opt-in PTO RMSNorm for the compressor's graph path.
++
++The production call site exposes no split DMA readiness events. This replaces
++only the RMSNorm stage and preserves the existing stream dependencies.
++Set V41_PTO_GRAPH_INPUT_DMA_FENCE=1 before worker import for serving_diff;
++each device/shape/epsilon combination needs an eager launch before capture.
++"""
++import os
++from threading import Lock
++
++import torch
++
++_ENABLED = os.environ.get("V41_PTO_GRAPH_INPUT_DMA_FENCE") == "1"
++_ROWS = (6, 12, 24, 48, 96, 192)
++_WIDTHS = (512, 5120)
++_READY = {}
++_WARM_LOCK = Lock()
++
++
++def _make_prepare(rows, width, epsilon):
++    import pypto
++
++    tile_width = min(width, 1280)
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def prepare(
++        resident: pypto.Tensor((rows, width), pypto.DT_BF16),
++        weight: pypto.Tensor((width,), pypto.DT_BF16),
++        prepared: pypto.Tensor((rows, width), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(2, tile_width)
++        prepared[:] = pypto.rms_norm(resident, weight, epsilon=epsilon)
++
++    return prepare
++
++
++def _eligible(norm, pooled):
++    from vllm.model_executor.layers.layernorm import RMSNorm
++
++    if type(norm) is not RMSNorm or "forward" in vars(norm):
++        return False
++    if norm._forward_hooks or norm._forward_pre_hooks:
++        return False
++    if getattr(norm, "variance_size_override", None) is not None:
++        return False
++    weight = norm.weight
++    return (
++        pooled.device.type == "npu"
++        and pooled.ndim == 2
++        and pooled.shape[0] in _ROWS
++        and pooled.shape[1] in _WIDTHS
++        and pooled.dtype == torch.bfloat16
++        and pooled.is_contiguous()
++        and isinstance(weight, torch.Tensor)
++        and weight.shape == (pooled.shape[1],)
++        and weight.dtype == pooled.dtype
++        and weight.device == pooled.device
++        and weight.is_contiguous()
++    )
++
++
++def _try_prepare(norm, pooled):
++    if not _eligible(norm, pooled):
++        return None
++    if torch.npu.current_device() != pooled.device.index:
++        return None
++    capturing = torch.npu.is_current_stream_capturing()
++    rows, width = pooled.shape
++    if type(norm.variance_epsilon) not in (float, int):
++        return None
++    epsilon = float(norm.variance_epsilon)
++    key = (pooled.device, rows, width, epsilon)
++    prepare = _READY.get(key)
++    if prepare is not None:
++        prepared = torch.empty_like(pooled)
++        prepare(pooled, norm.weight, prepared)
++        return prepared
++    if capturing:
++        return None
++
++    with _WARM_LOCK:
++        prepare = _READY.get(key)
++        if prepare is None:
++            prepare = _make_prepare(rows, width, epsilon)
++        prepared = torch.empty_like(pooled)
++        prepare(pooled, norm.weight, prepared)
++        _READY[key] = prepare
++        return prepared
++
++
++def normalize_pooled(norm, pooled):
++    """Use a warmed PTO launch, or preserve the original norm."""
++    if _ENABLED and not torch.compiler.is_compiling() and not torch.is_grad_enabled():
++        try:
++            prepared = _try_prepare(norm, pooled)
++        except Exception:
++            prepared = None
++        if prepared is not None:
++            return prepared
++    return norm(pooled)
+diff --git a/vllm_ascend/models/deepseek_v41/compressor.py b/vllm_ascend/models/deepseek_v41/compressor.py
+--- a/vllm_ascend/models/deepseek_v41/compressor.py
++++ b/vllm_ascend/models/deepseek_v41/compressor.py
+@@ -106,6 +106,7 @@
+     def pool_projected(self, kv, scores, metadata):
+         from vllm_ascend.ops.triton.compressor.compressor_triton import compressor_from_projected
++        from .pto_graph_input_dma_fence import normalize_pooled
+ 
+         if not hasattr(self, "_ring_pooled") or not hasattr(self, "_ring_num_cores"):
+             raise RuntimeError("Ring compressor must be initialized before graph capture")
+         if kv.shape[0] > self._ring_pooled.shape[0]:
+@@ -119,8 +120,8 @@
+             max_query_len=metadata.max_query_len,
+             num_cores=self._ring_num_cores,
+         )
+-        return self.norm(pooled)
++        return normalize_pooled(self.norm, pooled)
+ 
+     def forward(self, x):
+         """Project an uncompressed source; ratio-2 uses ``pool_projected``."""
+         if x.ndim != 2:

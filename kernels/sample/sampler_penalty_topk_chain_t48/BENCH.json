@@ -1,0 +1,10 @@
+{
+ "name": "sampler_penalty_topk_chain_t48",
+ "pto_us": 76.9,
+ "cann_baseline_us": 98.6,
+ "speedup_vs_cann": 1.2822,
+ "maxdiff": 2.384185791015625e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

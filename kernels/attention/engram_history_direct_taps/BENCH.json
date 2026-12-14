@@ -1,0 +1,10 @@
+{
+ "name": "engram_history_direct_taps",
+ "pto_us": 104.7,
+ "cann_baseline_us": 149.8,
+ "speedup_vs_cann": 1.4308,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

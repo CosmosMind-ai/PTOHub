@@ -1,0 +1,10 @@
+{
+ "name": "stop_suffix_inline_verdict",
+ "pto_us": 44.4,
+ "cann_baseline_us": 64.8,
+ "speedup_vs_cann": 1.4595,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

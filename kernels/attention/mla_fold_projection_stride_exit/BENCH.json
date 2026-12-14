@@ -1,0 +1,10 @@
+{
+ "name": "mla_fold_projection_stride_exit",
+ "pto_us": 51.1,
+ "cann_baseline_us": 71.9,
+ "speedup_vs_cann": 1.407,
+ "maxdiff": 0.004,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

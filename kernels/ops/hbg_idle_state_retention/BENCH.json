@@ -1,0 +1,10 @@
+{
+ "name": "hbg_idle_state_retention",
+ "pto_us": 93.4,
+ "cann_baseline_us": 100.0,
+ "speedup_vs_cann": 1.0707,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

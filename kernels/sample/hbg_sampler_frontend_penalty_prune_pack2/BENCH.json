@@ -1,0 +1,10 @@
+{
+ "name": "hbg_sampler_frontend_penalty_prune_pack2",
+ "pto_us": 149.2,
+ "cann_baseline_us": 280.7,
+ "speedup_vs_cann": 1.8814,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

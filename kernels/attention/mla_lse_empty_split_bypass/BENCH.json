@@ -1,0 +1,10 @@
+{
+ "name": "mla_lse_empty_split_bypass",
+ "pto_us": 63.2,
+ "cann_baseline_us": 136.5,
+ "speedup_vs_cann": 2.1598,
+ "maxdiff": 0.0009960159659385681,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

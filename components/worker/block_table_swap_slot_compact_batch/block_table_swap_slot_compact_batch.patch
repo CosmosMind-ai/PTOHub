@@ -1,0 +1,60 @@
+diff --git a/vllm/v1/worker/block_table.py b/vllm/v1/worker/block_table.py
+--- a/vllm/v1/worker/block_table.py
++++ b/vllm/v1/worker/block_table.py
+@@ -43,8 +43,40 @@
+ class SlotMappingMode(Enum):
+     TOKEN_TO_KV_SLOT = "token_to_kv_slot"
+     NONE = "none"
+ 
+ 
++class _NPUIndexBuffer(CpuGpuBuffer):
++    """Reuse prefix views for repeated serving batch sizes."""
++
++    def copy_to_gpu(self, n: int | None = None) -> torch.Tensor:
++        if type(n) is not int or not 128 <= n <= 512 or n % 8:
++            return super().copy_to_gpu(n)
++
++        try:
++            cache = getattr(self, "_copy_prefixes", None)
++            if (
++                cache is None
++                or cache[0] is not self.cpu
++                or cache[1] is not self.gpu
++            ):
++                cache = (self.cpu, self.gpu, {})
++                self._copy_prefixes = cache
++            views = cache[2].get(n)
++            if views is None:
++                views = (self.cpu[:n], self.gpu[:n])
++                cache[2][n] = views
++        except (RuntimeError, TypeError):
++            return super().copy_to_gpu(n)
++        return views[1].copy_(views[0], non_blocking=True)
++
++
+ class BlockTable:
++    def _make_index_buffer(self, *size: int, dtype: torch.dtype) -> CpuGpuBuffer:
++        if getattr(self.device, "type", None) == "npu":
++            return _NPUIndexBuffer(
++                *size, dtype=dtype, device=self.device, pin_memory=self.pin_memory
++            )
++        return self._make_buffer(*size, dtype=dtype)
++
+     def __init__(
+         self,
+@@ -103,13 +135,13 @@
+         self.max_num_blocks_per_req = max_num_blocks_per_req * self.blocks_per_kv_block
+ 
+-        self.block_table = self._make_buffer(
++        self.block_table = self._make_index_buffer(
+             self.max_num_reqs, self.max_num_blocks_per_req, dtype=torch.int32
+         )
+         self.num_blocks_per_row = np.zeros(max_num_reqs, dtype=np.int32)
+ 
+-        self.slot_mapping = self._make_buffer(
++        self.slot_mapping = self._make_index_buffer(
+             self.max_num_batched_tokens, dtype=torch.int64
+         )
+ 
+         if self.use_hybrid_blocks:
+             self._kernel_block_arange = np.arange(0, self.blocks_per_kv_block).reshape(

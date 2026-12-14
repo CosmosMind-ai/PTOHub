@@ -1,0 +1,10 @@
+{
+ "name": "dense_gate_router_softmax_topk_chain",
+ "pto_us": 43.8,
+ "cann_baseline_us": 103.2,
+ "speedup_vs_cann": 2.3562,
+ "maxdiff": 5.960464477539063e-08,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

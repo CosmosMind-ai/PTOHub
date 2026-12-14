@@ -1,0 +1,10 @@
+{
+ "name": "splitkv_producer_abi",
+ "pto_us": 337.6,
+ "cann_baseline_us": 365.8,
+ "speedup_vs_cann": 1.0835,
+ "maxdiff": 0.0009765625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

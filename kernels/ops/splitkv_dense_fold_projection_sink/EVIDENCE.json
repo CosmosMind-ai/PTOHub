@@ -1,0 +1,11 @@
+{
+ "ok": true,
+ "pto_us": 67.0,
+ "cann_us": 81.0,
+ "capturable": true,
+ "cann_eager": false,
+ "maxdiff": 0.0002934272342827171,
+ "beat_cann": true,
+ "wall_s": 21.3,
+ "machine": "Ascend 910C"
+}

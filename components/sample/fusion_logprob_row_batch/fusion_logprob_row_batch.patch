@@ -1,0 +1,33 @@
+diff --git a/vllm_ascend/compilation/passes/qknorm_rope_fusion_pass.py b/vllm_ascend/compilation/passes/qknorm_rope_fusion_pass.py
+--- a/vllm_ascend/compilation/passes/qknorm_rope_fusion_pass.py
++++ b/vllm_ascend/compilation/passes/qknorm_rope_fusion_pass.py
+@@ -227,15 +227,22 @@
+     def __call__(self, graph: torch.fx.Graph):
++        from logging import DEBUG
++
+         self.begin()
+         self.matched_count = self.pattern_match_passes.apply(graph)
+         logger.debug("Fused %s QKNorm and Rope patterns", self.matched_count)
+-        logger.debug("Patterns registered for replacement:")
+-        pattern_idx = 0
+-        for pattern_entry in self.pattern_match_passes.patterns.values():
+-            for p in pattern_entry:
+-                p_str = PatternPrettyPrinter.run(p.pattern)
+-                logger.debug("Pattern %d: %s", pattern_idx, p_str)
+-                pattern_idx += 1
++        try:
++            dump_patterns = logger.isEnabledFor(DEBUG)
++        except Exception:
++            dump_patterns = True
++        if dump_patterns:
++            logger.debug("Patterns registered for replacement:")
++            pattern_idx = 0
++            for pattern_entry in self.pattern_match_passes.patterns.values():
++                for pattern in pattern_entry:
++                    pattern_str = PatternPrettyPrinter.run(pattern.pattern)
++                    logger.debug("Pattern %d: %s", pattern_idx, pattern_str)
++                    pattern_idx += 1
+         self.end_and_log()
+ 
+     def is_applicable_for_range(self, compile_range: Range) -> bool:
+         """

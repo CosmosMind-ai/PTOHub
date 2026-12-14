@@ -1,0 +1,10 @@
+{
+ "name": "rotary_phase_fanout",
+ "pto_us": 63.8,
+ "cann_baseline_us": 436.5,
+ "speedup_vs_cann": 6.84,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:51",
+ "protocol": "docs/measurement.md"
+}

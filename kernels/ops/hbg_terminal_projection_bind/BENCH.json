@@ -1,0 +1,10 @@
+{
+ "name": "hbg_terminal_projection_bind",
+ "pto_us": 17.1,
+ "cann_baseline_us": 21.4,
+ "speedup_vs_cann": 1.2515,
+ "maxdiff": 0.00390625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

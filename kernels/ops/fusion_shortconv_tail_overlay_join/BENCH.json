@@ -1,0 +1,10 @@
+{
+ "name": "fusion_shortconv_tail_overlay_join",
+ "pto_us": 55.4,
+ "cann_baseline_us": 65.7,
+ "speedup_vs_cann": 1.1859,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

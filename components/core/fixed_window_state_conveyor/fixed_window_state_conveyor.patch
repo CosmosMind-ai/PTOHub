@@ -1,0 +1,23 @@
+diff --git a/vllm_ascend/core/scheduler_profiling_chunk.py b/vllm_ascend/core/scheduler_profiling_chunk.py
+--- a/vllm_ascend/core/scheduler_profiling_chunk.py
++++ b/vllm_ascend/core/scheduler_profiling_chunk.py
+@@ -366,13 +366,17 @@
+                             self.running,
+                             key=lambda r: (r.priority, r.arrival_time),
+                         )
+                         self.running.remove(preempted_req)
+-                        if preempted_req in scheduled_running_reqs:
+-                            preempted_req_id = preempted_req.request_id
++                        preempted_req_id = preempted_req.request_id
++                        try:
++                            was_scheduled = preempted_req_id in num_scheduled_tokens
++                        except TypeError:
++                            was_scheduled = preempted_req in scheduled_running_reqs
++                        if was_scheduled:
+                             scheduled_running_reqs.remove(preempted_req)
+                             token_budget += num_scheduled_tokens.pop(preempted_req_id)
+                             req_to_new_blocks.pop(preempted_req_id)
+                             scheduled_spec_decode_tokens.pop(preempted_req_id, None)
+                             preempted_encoder_inputs = scheduled_encoder_inputs.pop(preempted_req_id, None)
+                             if preempted_encoder_inputs:
+                                 num_embeds_to_restore = sum(

@@ -1,0 +1,98 @@
+diff --git a/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py b/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py
+@@ -0,0 +1,75 @@
++"""Bind head-major MLA BMM output to a contiguous batch-major layout."""
++
++import torch
++import torch_npu
++
++
++_CAPTURE_TOKENS = frozenset((6, 12, 24, 48, 96, 192))
++_ND_FORMAT = 2
++_WARMED_KERNELS = {}
++
++
++def _build_kernel(heads: int, tokens: int, width: int):
++    import pypto
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def bind(
++        source: pypto.Tensor((heads * tokens, width), pypto.DT_BF16),
++        destination: pypto.Tensor((tokens, heads * width), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(6, width)
++        for head in pypto.loop(
++            0, heads, 1, name="bind_projection_heads", idx_name="head"
++        ):
++            row = head * tokens
++            column = head * width
++            destination[:, column : column + width] = source[row : row + tokens, :]
++
++    return bind
++
++
++def _try_bind(projected: torch.Tensor) -> torch.Tensor | None:
++    if (
++        projected.ndim != 3
++        or projected.device.type != "npu"
++        or projected.dtype != torch.bfloat16
++        or not projected.is_contiguous()
++        or (torch.is_grad_enabled() and projected.requires_grad)
++    ):
++        return None
++
++    heads, tokens, width = projected.shape
++    if tokens not in _CAPTURE_TOKENS or width not in (64, 128, 256, 512):
++        return None
++    if not 0 < heads <= 128 or torch_npu.get_npu_format(projected) != _ND_FORMAT:
++        return None
++
++    capturing = torch.npu.is_current_stream_capturing()
++    key = (projected.device, heads, tokens, width)
++    kernel = _WARMED_KERNELS.get(key)
++    cold = kernel is None
++    if cold:
++        if capturing:
++            return None
++        kernel = _build_kernel(heads, tokens, width)
++
++    destination = torch.empty(
++        (tokens, heads * width), device=projected.device, dtype=projected.dtype
++    )
++    if torch_npu.get_npu_format(destination) != _ND_FORMAT:
++        return None
++    kernel(projected.view(heads * tokens, width), destination)
++    if cold:
++        _WARMED_KERNELS[key] = kernel
++    return destination
++
++
++def bind_projection_output(projected: torch.Tensor, output_width: int) -> torch.Tensor:
++    """Record only eager-warmed PTO kernels during capture."""
++    try:
++        result = _try_bind(projected) if projected.size(0) * projected.size(2) == output_width else None
++    except Exception:
++        result = None
++    if result is not None:
++        return result
++    return projected.transpose(0, 1).reshape(-1, output_width)
+diff --git a/vllm_ascend/attention/mla_v1.py b/vllm_ascend/attention/mla_v1.py
+--- a/vllm_ascend/attention/mla_v1.py
++++ b/vllm_ascend/attention/mla_v1.py
+@@ -986,11 +986,10 @@
+         merges partial outputs into batch-major layout, so it only needs this
+         small layout adapter instead of replacing the projection itself.
+         """
++        from .pto_hbg_head_major_projection_bind import bind_projection_output
++
+         x = x.view(-1, self.num_heads, self.kv_lora_rank).transpose(0, 1)
+         x = torch.bmm(x, self.W_UV)
+-        return x.transpose(0, 1).reshape(
+-            -1,
+-            self.num_heads * self.v_head_dim,
+-        )
++        return bind_projection_output(x, self.num_heads * self.v_head_dim)
+ 
+     # Return `ql_nope`, `q_pe`

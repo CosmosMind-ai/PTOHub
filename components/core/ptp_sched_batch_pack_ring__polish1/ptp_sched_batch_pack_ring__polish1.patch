@@ -1,0 +1,88 @@
+diff --git a/vllm_ascend/compilation/compiler_interface.py b/vllm_ascend/compilation/compiler_interface.py
+--- a/vllm_ascend/compilation/compiler_interface.py
++++ b/vllm_ascend/compilation/compiler_interface.py
+@@ -68,15 +68,25 @@
+     return compiled_fn, None
+ 
+ 
+ def _compute_decode_cudagraph_batch_sizes(vllm_config: VllmConfig) -> list[int]:
+     num_spec_tokens = vllm_config.speculative_config.num_speculative_tokens if vllm_config.speculative_config else 0
+     uniform_decode_query_len = num_spec_tokens + 1
+     max_num_tokens = vllm_config.scheduler_config.max_num_seqs * uniform_decode_query_len
++    capture_sizes = vllm_config.compilation_config.cudagraph_capture_sizes
++
++    try:
++        if isinstance(capture_sizes, (list, tuple)):
++            from vllm_ascend.compilation.decode_capture_sizes import select_decode_capture_sizes
++
++            return list(select_decode_capture_sizes(tuple(capture_sizes), uniform_decode_query_len, max_num_tokens))
++    except Exception:
++        pass
++
+     return [
+         x
+-        for x in vllm_config.compilation_config.cudagraph_capture_sizes
++        for x in capture_sizes
+         if max_num_tokens >= x >= uniform_decode_query_len
+     ]
+ 
+ 
+ def _configure_backend(
+diff --git a/vllm_ascend/compilation/decode_capture_sizes.py b/vllm_ascend/compilation/decode_capture_sizes.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/compilation/decode_capture_sizes.py
+@@ -0,0 +1,13 @@
++from functools import lru_cache
++
++
++@lru_cache(maxsize=32)
++def select_decode_capture_sizes(
++    capture_sizes: tuple[int, ...], uniform_decode_query_len: int, max_num_tokens: int
++) -> tuple[int, ...]:
++    """Reuse the configured decode buckets across static-kernel compilations."""
++    return tuple(
++        size
++        for size in capture_sizes
++        if max_num_tokens >= size >= uniform_decode_query_len
++    )
+diff --git a/tests/ut/compilation/test_decode_capture_sizes.py b/tests/ut/compilation/test_decode_capture_sizes.py
+new file mode 100644
+--- /dev/null
++++ b/tests/ut/compilation/test_decode_capture_sizes.py
+@@ -0,0 +1,35 @@
++from types import SimpleNamespace
++
++import pytest
++
++from vllm_ascend.compilation import decode_capture_sizes
++from vllm_ascend.compilation.compiler_interface import _compute_decode_cudagraph_batch_sizes
++
++
++@pytest.fixture
++def decode_config():
++    return SimpleNamespace(
++        speculative_config=SimpleNamespace(num_speculative_tokens=5),
++        scheduler_config=SimpleNamespace(max_num_seqs=32),
++        compilation_config=SimpleNamespace(cudagraph_capture_sizes=[192, 5, 6, 12, 12, 193]),
++    )
++
++
++def test_decode_capture_selection_tracks_config_and_isolates_results(decode_config):
++    first = _compute_decode_cudagraph_batch_sizes(decode_config)
++    assert first == [192, 6, 12, 12]
++    first.clear()
++    assert _compute_decode_cudagraph_batch_sizes(decode_config) == [192, 6, 12, 12]
++
++    decode_config.compilation_config.cudagraph_capture_sizes.append(24)
++    assert _compute_decode_cudagraph_batch_sizes(decode_config) == [192, 6, 12, 12, 24]
++    decode_config.scheduler_config.max_num_seqs = 4
++    assert _compute_decode_cudagraph_batch_sizes(decode_config) == [6, 12, 12, 24]
++
++
++def test_decode_capture_selection_falls_back(decode_config, monkeypatch):
++    def unavailable(*args):
++        raise RuntimeError("cache unavailable")
++
++    monkeypatch.setattr(decode_capture_sizes, "select_decode_capture_sizes", unavailable)
++    assert _compute_decode_cudagraph_batch_sizes(decode_config) == [192, 6, 12, 12]

@@ -1,0 +1,10 @@
+{
+ "name": "cap_sampler_dense_temp_prob",
+ "pto_us": 296.6,
+ "cann_baseline_us": 402.3,
+ "speedup_vs_cann": 1.3564,
+ "maxdiff": 2.3632576073850942e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

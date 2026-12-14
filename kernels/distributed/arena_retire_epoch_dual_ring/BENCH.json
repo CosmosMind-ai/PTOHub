@@ -1,0 +1,10 @@
+{
+ "name": "arena_retire_epoch_dual_ring",
+ "pto_us": 87.7,
+ "cann_baseline_us": 150.0,
+ "speedup_vs_cann": 1.7104,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

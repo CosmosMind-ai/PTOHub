@@ -1,0 +1,203 @@
+diff --git a/vllm/v1/core/sched/scheduler.py b/vllm/v1/core/sched/scheduler.py
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -436,8 +436,199 @@ class Scheduler(SchedulerInterface):
+         end = min((s for s in stops if start < s < end), default=end)
+         return max(end - start, 0)
+ 
++    def _install_prefix_hotset_trim(self):
++        manager = self.kv_cache_manager
++        if not manager.enable_caching or self.connector is not None:
++            return None
++        pool = manager.block_pool
++        queue = pool.free_block_queue
++        capacity = pool.num_gpu_blocks
++        low_water = max(1, capacity // 8)
++        native_pop = queue.popleft_n
++        if len(manager.coordinator.single_type_managers) != 1:
++            return None
++        block_size = manager.coordinator.single_type_managers[0].block_size
++        pending: dict[Request, tuple[int, int, tuple[bytes, ...]]] = {}
++        hot: dict[bytes, None] = {}
++        quota = 0
++        reuse = 0.0
++
++        def select_cold(count):
++            if not quota or not 0 < count <= 16:
++                return None
++            block = queue.dummy_free_list_head.next_free_block
++            if queue.num_free_blocks - count <= low_water or block.block_hash not in hot:
++                return None
++            selected = []
++            skipped = 0
++            for _ in range(count + quota):
++                if block is queue.dummy_free_list_tail:
++                    return None
++                if block.block_hash in hot:
++                    skipped += 1
++                    if skipped > quota:
++                        return None
++                else:
++                    selected.append(block)
++                    if len(selected) == count:
++                        return selected
++                block = block.next_free_block
++            return None
++
++        def pop(count):
++            try:
++                selected = select_cold(count)
++            except Exception:
++                selected = None
++            if selected is None:
++                return native_pop(count)
++            for block in selected:
++                queue.remove(block)
++            return selected
++
++        def refresh():
++            nonlocal quota, reuse
++            quota = 0
++            try:
++                cached = prompt = 0
++                for request, sample in tuple(pending.items()):
++                    if not request.is_finished():
++                        continue
++                    del pending[request]
++                    if request.status.name not in {
++                        "FINISHED_STOPPED",
++                        "FINISHED_LENGTH_CAPPED",
++                    }:
++                        continue
++                    cached += sample[0]
++                    prompt += sample[1]
++                    for block_hash in sample[2]:
++                        hot.pop(block_hash, None)
++                        hot[block_hash] = None
++                        if len(hot) > 256:
++                            hot.pop(next(iter(hot)))
++                if prompt:
++                    reuse = cached / prompt
++                free = queue.num_free_blocks
++                quota = max(0, min(8, int(16 * reuse), (free - low_water) * 32 // capacity))
++                if not self.running or len(pending) >= 64:
++                    return
++                start = (self.current_step // 8 * 16) % len(self.running)
++                for request in self.running[start : start + 16]:
++                    if request in pending or request.is_finished() or len(pending) >= 64:
++                        continue
++                    count = request.num_cached_tokens
++                    if count < 0 or request.num_prompt_tokens <= 0:
++                        continue
++                    groups = manager.get_blocks(request.request_id).blocks
++                    if len(groups) != 1:
++                        continue
++                    limit = min(count, request.num_prompt_tokens) // block_size
++                    stride = max(1, (limit + 7) // 8)
++                    hashes = tuple(
++                        block.block_hash
++                        for block in groups[0][:limit:stride]
++                        if block.block_hash is not None
++                    )
++                    pending[request] = (limit * block_size, request.num_prompt_tokens, hashes)
++            except Exception:
++                quota = 0
++
++        queue.popleft_n = pop
++        return refresh
++
++    def _reserve_running_prefill_finishes(
++        self, token_budget: int
++    ) -> None:
++        """Move short tails ahead of the continuation that would defer them."""
++        if self.num_lookahead_tokens or self.connector is not None:
++            return
++
++        running = self.running
++        priority = running[0].priority
++        threshold = self.scheduler_config.long_prefill_token_threshold
++        remaining = token_budget
++        blocker = None
++        finish_indices: list[int] = []
++        finish_budget = 0
++
++        for index, request in enumerate(running):
++            if (
++                not request.is_prefill_chunk
++                or request.priority != priority
++                or request.has_encoder_inputs
++                or request.num_output_placeholders
++                or request.num_tokens_with_spec != request.num_prompt_tokens
++            ):
++                return
++            tail = request.num_prompt_tokens - request.num_computed_tokens
++            grant = tail
++            if 0 < threshold < grant:
++                grant = threshold
++            grant = min(
++                grant, self.max_model_len - 1 - request.num_computed_tokens
++            )
++            if grant <= 0:
++                return
++            if blocker is None:
++                if grant < remaining:
++                    remaining -= grant
++                    continue
++                if tail <= 256:
++                    return
++                blocker = index
++                finish_budget = min(256, remaining, token_budget // 4)
++            elif (
++                32 * 1024 <= request.num_prompt_tokens <= 128 * 1024
++                and grant == tail <= finish_budget
++            ):
++                finish_indices.append(index)
++                finish_budget -= tail
++
++        if blocker is None or not finish_indices:
++            return
++
++        from vllm.v1.kv_cache_interface import FullAttentionSpec
++
++        cache_groups = self.kv_cache_config.kv_cache_groups
++        if len(cache_groups) != 1 or (
++            type(cache_groups[0].kv_cache_spec) is not FullAttentionSpec
++        ):
++            return
++        manager = self.kv_cache_manager.coordinator.single_type_managers[0]
++        block_size = manager.block_size
++        if self.kv_cache_manager.block_pool.get_num_free_blocks() < (
++            token_budget // block_size + len(running)
++        ):
++            return
++        for request in running:
++            blocks = self.kv_cache_manager.get_blocks(request.request_id).blocks[0]
++            if len(blocks) * block_size < request.num_computed_tokens:
++                return
++
++        finish_set = set(finish_indices)
++        running[blocker:] = [running[index] for index in finish_indices] + [
++            request
++            for index, request in enumerate(running[blocker:], start=blocker)
++            if index not in finish_set
++        ]
++
+     def schedule(self, throttle_prefills: bool = False) -> SchedulerOutput:
+         self.current_step += 1
++        if self.current_step % 8 == 1:
++            try:
++                refresh = self._prefix_hotset_trim
++            except AttributeError:
++                refresh = None
++                self._prefix_hotset_trim = None
++                try:
++                    if getattr(self.kv_cache_manager, "enable_caching", True):
++                        refresh = self._install_prefix_hotset_trim()
++                        self._prefix_hotset_trim = refresh
++                except Exception:
++                    pass
++            if refresh is not None:
++                refresh()
+         # NOTE(woosuk) on the scheduling algorithm:
+         # There's no "decoding phase" nor "prefill phase" in the scheduler.
+         # Each request just has the num_computed_tokens and

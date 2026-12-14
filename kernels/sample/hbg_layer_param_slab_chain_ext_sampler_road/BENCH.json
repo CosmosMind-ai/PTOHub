@@ -1,0 +1,10 @@
+{
+ "name": "hbg_layer_param_slab_chain_ext_sampler_road",
+ "pto_us": 235.4,
+ "cann_baseline_us": 1035.9,
+ "speedup_vs_cann": 4.4006,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

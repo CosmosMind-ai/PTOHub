@@ -1,0 +1,10 @@
+{
+ "name": "hbg_mailbox_empty_commit",
+ "pto_us": 7.3,
+ "cann_baseline_us": 18.0,
+ "speedup_vs_cann": 2.47,
+ "maxdiff": 0.0078125,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:52",
+ "protocol": "docs/measurement.md"
+}

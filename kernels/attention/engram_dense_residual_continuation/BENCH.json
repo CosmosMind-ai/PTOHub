@@ -1,0 +1,10 @@
+{
+ "name": "engram_dense_residual_continuation",
+ "pto_us": 50.8,
+ "cann_baseline_us": 94.6,
+ "speedup_vs_cann": 1.8622,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

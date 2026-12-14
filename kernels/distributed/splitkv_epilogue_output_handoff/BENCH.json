@@ -1,0 +1,10 @@
+{
+ "name": "splitkv_epilogue_output_handoff",
+ "pto_us": 17.2,
+ "cann_baseline_us": 22.3,
+ "speedup_vs_cann": 1.2965,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

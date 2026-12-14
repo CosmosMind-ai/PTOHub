@@ -1,0 +1,10 @@
+{
+ "name": "engine_sampler_frontend_ring_pack",
+ "pto_us": 44.2,
+ "cann_baseline_us": 270.8,
+ "speedup_vs_cann": 6.1267,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

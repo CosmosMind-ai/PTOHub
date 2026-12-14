@@ -1,0 +1,30 @@
+diff --git a/vllm_ascend/device/device_op.py b/vllm_ascend/device/device_op.py
+--- a/vllm_ascend/device/device_op.py
++++ b/vllm_ascend/device/device_op.py
+@@ -1265,16 +1265,19 @@
+     ):
+-        """A5: compute from cumsum of seq_lens, with caching."""
++        """A5: cache decode offsets and avoid a separate cast for int32 input."""
+         if decode_ratio_to_sas_metadata is not None and cache_key in decode_ratio_to_sas_metadata:
+             return decode_ratio_to_sas_metadata[cache_key]
+-        cu_seqlens = torch.cat(
+-            [
+-                zero_i32,
+-                torch.cumsum(seq_lens[:num_decodes], dim=0).to(torch.int32),
+-            ]
+-        )
++        decode_seq_lens = seq_lens[:num_decodes]
++        if decode_seq_lens.dtype == torch.int32:
++            try:
++                prefix_sums = torch.cumsum(decode_seq_lens, dim=0, dtype=torch.int32)
++            except (RuntimeError, NotImplementedError):
++                prefix_sums = torch.cumsum(decode_seq_lens, dim=0).to(torch.int32)
++        else:
++            prefix_sums = torch.cumsum(decode_seq_lens, dim=0).to(torch.int32)
++        cu_seqlens = torch.cat([zero_i32, prefix_sums])
+         if decode_ratio_to_sas_metadata is not None:
+             decode_ratio_to_sas_metadata[cache_key] = cu_seqlens
+         return cu_seqlens
+ 
+     @staticmethod
+     def get_dsa_kernel_block_sizes():

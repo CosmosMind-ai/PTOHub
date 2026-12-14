@@ -1,0 +1,43 @@
+diff --git a/vllm_ascend/worker/model_runner_v1.py b/vllm_ascend/worker/model_runner_v1.py
+--- a/vllm_ascend/worker/model_runner_v1.py
++++ b/vllm_ascend/worker/model_runner_v1.py
+@@ -62,7 +62,7 @@
+ from vllm.utils.import_utils import LazyLoader
+ from vllm.utils.math_utils import cdiv, round_up
+ from vllm.utils.mem_utils import DeviceMemoryProfiler
+-from vllm.utils.torch_utils import PIN_MEMORY, get_dtype_size
++from vllm.utils.torch_utils import PIN_MEMORY
+ from vllm.v1.attention.backend import (
+     AttentionBackend,
+     AttentionCGSupport,
+@@ -112,6 +112,8 @@
+ from vllm.v1.worker.utils import AttentionGroup, select_common_block_size
+ 
+ # yapf: enable
++from vllm_ascend._param_slab import get_dtype_size
++
+ from vllm_ascend.ascend_config import get_ascend_config
+ from vllm_ascend.attention.attention_v1 import AscendAttentionBackend, AscendAttentionState
+ from vllm_ascend.attention.context_parallel.dsa_cp import AscendDSACPMetadataBuilder
+diff --git a/vllm_ascend/_param_slab.py b/vllm_ascend/_param_slab.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/_param_slab.py
+@@ -0,0 +1,17 @@
++"""Host-side sizing for worker buffers."""
++
++import torch
++from vllm.utils.torch_utils import get_dtype_size as _get_dtype_size
++
++_PARAM_DTYPE_BYTES = {
++    torch.bfloat16: 2,
++    torch.float32: 4,
++}
++
++
++def get_dtype_size(dtype: torch.dtype) -> int:
++    """Size BF16 inputs and FP32 buffers without constructing tensors."""
++    try:
++        return _PARAM_DTYPE_BYTES[dtype]
++    except (KeyError, TypeError):
++        return _get_dtype_size(dtype)

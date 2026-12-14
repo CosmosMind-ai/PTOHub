@@ -1,0 +1,10 @@
+{
+ "name": "sampler_exponential_race_fuse",
+ "pto_us": 407.3,
+ "cann_baseline_us": 592.8,
+ "speedup_vs_cann": 1.4554,
+ "maxdiff": 7.060612574605329e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

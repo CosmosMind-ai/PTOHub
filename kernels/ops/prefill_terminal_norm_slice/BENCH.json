@@ -1,0 +1,10 @@
+{
+ "name": "prefill_terminal_norm_slice",
+ "pto_us": 41.1,
+ "cann_baseline_us": 122.2,
+ "speedup_vs_cann": 2.9732,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

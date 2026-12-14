@@ -1,0 +1,83 @@
+diff --git a/vllm_ascend/worker/worker.py b/vllm_ascend/worker/worker.py
+--- a/vllm_ascend/worker/worker.py
++++ b/vllm_ascend/worker/worker.py
+@@ -181,8 +181,13 @@ class NPUWorker(WorkerBase):
+         if "UnquantizedLinearMethod" in WEIGHT_LOADER_V2_SUPPORTED:
+             WEIGHT_LOADER_V2_SUPPORTED.remove("UnquantizedLinearMethod")
+ 
+         self.use_v2_model_runner = self.vllm_config.use_v2_model_runner
+         self._pp_send_work: list[Handle] = []
+ 
++        if not self.use_v2_model_runner:
++            from vllm_ascend.worker.step_meta_handoff import install_block_table_handoff
++
++            install_block_table_handoff(self)
++
+         ascend_compilation_config = get_ascend_config().ascend_compilation_config
+         if ascend_compilation_config.enable_npugraph_ex and ascend_compilation_config.enable_static_kernel:
+diff --git a/vllm_ascend/worker/step_meta_handoff.py b/vllm_ascend/worker/step_meta_handoff.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/worker/step_meta_handoff.py
+@@ -0,0 +1,61 @@
++from functools import wraps
++from weakref import ref
++
++
++def _cache_block_table_prefix(table):
++    """Reuse the last row-prefix views, not the contents of the page table."""
++    table_type = type(table)
++    if table_type.__name__ != "BlockTable" or table_type.__module__ not in {
++        "vllm.v1.worker.block_table",
++        "vllm_ascend.worker.block_table",
++    }:
++        return
++    original_commit = table_type.commit_block_table
++    if getattr(table.commit_block_table, "__func__", None) is not original_commit:
++        return
++    table_ref = ref(table)
++    cached = None
++
++    def commit_block_table(num_reqs: int) -> None:
++        nonlocal cached
++        current_table = table_ref()
++        if current_table is None:
++            raise ReferenceError("Block table has been released")
++        try:
++            buffer = current_table.block_table
++            host, device = buffer.cpu, buffer.gpu
++            if (
++                cached is None
++                or cached[0] != num_reqs
++                or cached[1] is not host
++                or cached[2] is not device
++            ):
++                cached = (num_reqs, host, device, host[:num_reqs], device[:num_reqs])
++            _, _, _, host_view, device_view = cached
++        except Exception:
++            return original_commit(current_table, num_reqs)
++        device_view.copy_(host_view, non_blocking=True)
++
++    table.commit_block_table = commit_block_table
++
++
++def install_block_table_handoff(worker):
++    """Attach to the live V1 batch before its first metadata submission."""
++    original_execute = worker.execute_model
++    last_batch = None
++
++    @wraps(original_execute)
++    def execute_model(*args, **kwargs):
++        nonlocal last_batch
++        try:
++            runner = getattr(worker, "model_runner", None)
++            batch = getattr(runner, "input_batch", None)
++            if batch is not None and (last_batch is None or last_batch() is not batch):
++                last_batch = ref(batch)
++                for table in batch.block_table.block_tables:
++                    _cache_block_table_prefix(table)
++        except Exception:
++            pass
++        return original_execute(*args, **kwargs)
++
++    worker.execute_model = execute_model

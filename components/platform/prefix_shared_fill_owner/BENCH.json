@@ -1,0 +1,10 @@
+{
+ "name": "prefix_shared_fill_owner",
+ "pto_us": 83.5,
+ "cann_baseline_us": 311.3,
+ "speedup_vs_cann": 3.73,
+ "maxdiff": 0.015625,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:57",
+ "protocol": "docs/measurement.md"
+}

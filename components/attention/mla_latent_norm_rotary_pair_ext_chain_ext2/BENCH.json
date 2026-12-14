@@ -1,0 +1,10 @@
+{
+ "name": "mla_latent_norm_rotary_pair_ext_chain_ext2",
+ "pto_us": 57.1,
+ "cann_baseline_us": 82.4,
+ "speedup_vs_cann": 1.44,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:51",
+ "protocol": "docs/measurement.md"
+}

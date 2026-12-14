@@ -1,0 +1,10 @@
+{
+ "name": "sampler_mixed_temperature_prelude",
+ "pto_us": 67.1,
+ "cann_baseline_us": 99.9,
+ "speedup_vs_cann": 1.4888,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,10 @@
+{
+ "name": "mla_rope_broadcast_elision",
+ "pto_us": 69.1,
+ "cann_baseline_us": 73.2,
+ "speedup_vs_cann": 1.0593,
+ "maxdiff": 0.015625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

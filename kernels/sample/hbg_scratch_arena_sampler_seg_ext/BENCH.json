@@ -1,0 +1,10 @@
+{
+ "name": "hbg_scratch_arena_sampler_seg_ext",
+ "pto_us": 85.3,
+ "cann_baseline_us": 107.1,
+ "speedup_vs_cann": 1.2556,
+ "maxdiff": 4.172325134277344e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

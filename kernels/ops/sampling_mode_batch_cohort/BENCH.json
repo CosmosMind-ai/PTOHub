@@ -1,0 +1,10 @@
+{
+ "name": "sampling_mode_batch_cohort",
+ "pto_us": 252.7,
+ "cann_baseline_us": 632.0,
+ "speedup_vs_cann": 2.501,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

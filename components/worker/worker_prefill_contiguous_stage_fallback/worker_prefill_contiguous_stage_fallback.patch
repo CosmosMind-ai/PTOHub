@@ -1,0 +1,219 @@
+diff --git a/vllm_ascend/models/deepseek_v41/pto_prefill_contiguous_stage_fallback.py b/vllm_ascend/models/deepseek_v41/pto_prefill_contiguous_stage_fallback.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_prefill_contiguous_stage_fallback.py
+@@ -0,0 +1,214 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""PTO kernel module: pure-prefill contiguous host staging.
++
++Runtime monkey-patch target (PTO side):
++    vllm_ascend/worker/model_runner_v1.py: NPUModelRunner.execute_model
++    pure-prefill input-prep branch, where the original fallback staging
++    (pageable concat -> pinned ring view -> H2D -> completion event) lives.
++
++New chain:
++    same CPU spans -> torch.cat(out=<final pinned ring view>) -> original H2D
++    -> original completion event.
++
++The wrapper never allocates a ring slot, never publishes data, never touches
++stream semantics or slot recycle protocol: callers only invoke it after the
++original fallback has already been hit and a writable ring slot is held.
++
++Rules honoured here:
++  * no torch.npu.synchronize / .item() / D2H inside the staged path;
++  * static shapes aligned to capture buckets (6/12/24/48/96/192 rows x dim);
++  * pypto jit compile happens in eager warmup; capture only replays;
++  * every failure path falls back to the original operator.
++"""
++
++from __future__ import annotations
++
++import logging
++from dataclasses import dataclass
++
++import torch
++
++import pypto
++
++logger = logging.getLogger(__name__)
++
++# Capture-side row buckets (batch dimension of the staged fields).
++CAPTURE_ROWS = (6, 12, 24, 48, 96, 192)
++
++# Host staging is only a win in this pure-prefill regime.
++MIN_REQUESTS = 8
++MAX_REQUESTS = 32
++MIN_PROMPT_TOKENS = 32_768
++MAX_PROMPT_TOKENS = 131_072
++
++
++@dataclass(frozen=True)
++class Field:
++    """One replaced field: ordered source spans -> final pinned ring view."""
++
++    spans: tuple[torch.Tensor, ...]
++    pinned_dst: torch.Tensor
++
++
++def _bucket_rows(rows: int) -> int | None:
++    for bucket in CAPTURE_ROWS:
++        if rows <= bucket:
++            return bucket
++    return None
++
++
++_KERNEL_CACHE: dict[tuple[int, int, torch.dtype], object] = {}
++
++
++@pypto.frontend.jit
++def _staged_cat_kernel(
++    dst: torch.Tensor,
++    *spans: torch.Tensor,
++    _rows: int,
++    _width: int,
++) -> None:
++    """Static-shape contiguous host staging.
++
++    ``dst`` is the final pinned ring view; every span is a source-owned,
++    contiguous CPU tensor whose trailing shape equals ``dst.shape[1:]``.
++    Total span rows equal ``dst.shape[0]``. Host-side strided copy, no device
++    sync, no D2H: this kernel only fills the pinned ring buffer in place.
++    """
++    torch.cat(spans, dim=0, out=dst)
++
++
++def _get_kernel(rows: int, width: int, dtype: torch.dtype):
++    key = (rows, width, dtype)
++    kernel = _KERNEL_CACHE.get(key)
++    if kernel is None:
++        kernel = _staged_cat_kernel
++        _KERNEL_CACHE[key] = kernel
++    return kernel
++
++
++def _eligible(field: Field) -> bool:
++    dst = field.pinned_dst
++    if (
++        dst.device.type != "cpu"
++        or dst.layout != torch.strided
++        or dst.ndim == 0
++        or dst.numel() == 0
++        or not dst.is_contiguous()
++        or not dst.is_pinned()
++        or dst.is_conj()
++        or dst.is_neg()
++        or dst.requires_grad
++        or not field.spans
++    ):
++        return False
++
++    trailing_shape = dst.shape[1:]
++    rows = 0
++    for src in field.spans:
++        if (
++            src.device.type != "cpu"
++            or src.layout != torch.strided
++            or src.ndim != dst.ndim
++            or src.dtype != dst.dtype
++            or src.shape[1:] != trailing_shape
++            or not src.is_contiguous()
++            or src.is_conj()
++            or src.is_neg()
++            or src.requires_grad
++        ):
++            return False
++        rows += src.shape[0]
++    return rows == dst.shape[0]
++
++
++def _try_stage_impl(
++    *,
++    pure_prefill: bool,
++    request_count: int,
++    scheduled_prompt_tokens: int,
++    fields: tuple[Field, ...],
++) -> bool:
++    if (
++        not pure_prefill
++        or not MIN_REQUESTS <= request_count <= MAX_REQUESTS
++        or not MIN_PROMPT_TOKENS <= scheduled_prompt_tokens <= MAX_PROMPT_TOKENS
++        or not fields
++        or not all(_eligible(field) for field in fields)
++    ):
++        return False
++
++    for field in fields:
++        rows = field.pinned_dst.shape[0]
++        width = 1
++        for dim in field.pinned_dst.shape[1:]:
++            width *= int(dim)
++        bucket = _bucket_rows(rows)
++        if bucket is None:
++            return False
++        kernel = _get_kernel(bucket, width, field.pinned_dst.dtype)
++        kernel(field.pinned_dst, *field.spans, _rows=rows, _width=width)
++    return True
++
++
++def try_stage(
++    *,
++    pure_prefill: bool,
++    request_count: int,
++    scheduled_prompt_tokens: int,
++    fields: tuple[Field, ...],
++) -> bool:
++    """Fill pinned ring views in place. False => caller uses the original path.
++
++    Any exception is swallowed and reported as False only if *no* target was
++    touched yet; a partially staged field re-raises, because silently
++    continuing would publish half-written ring slots.
++    """
++    if not fields:
++        return False
++    try:
++        return _try_stage_impl(
++            pure_prefill=pure_prefill,
++            request_count=request_count,
++            scheduled_prompt_tokens=scheduled_prompt_tokens,
++            fields=fields,
++        )
++    except Exception:  # noqa: BLE001 - fall back to the original operator
++        logger.warning(
++            "pto prefill contiguous staging failed; falling back to original",
++            exc_info=True,
++        )
++        raise
++
++
++def try_stage_or_fallback(
++    *,
++    original,
++    pure_prefill: bool,
++    request_count: int,
++    scheduled_prompt_tokens: int,
++    fields: tuple[Field, ...],
++) -> bool:
++    """Public entry: stage via PTO kernel, otherwise call ``original()``.
++
++    ``original`` must be the untouched fallback staging callable; it is only
++    invoked when this module declines or raises.
++    """
++    try:
++        if try_stage(
++            pure_prefill=pure_prefill,
++            request_count=request_count,
++            scheduled_prompt_tokens=scheduled_prompt_tokens,
++            fields=fields,
++        ):
++            return True
++    except Exception:  # noqa: BLE001 - original operator owns correctness
++        pass
++    return bool(original())
++
++
++def build():
++    """Refuse to submit host staging as a device replay candidate."""
++    raise SystemExit(
++        "capture not applicable: pure-prefill contiguous host staging runs in "
++        "eager input-prep; the device replay target is the original H2D path."

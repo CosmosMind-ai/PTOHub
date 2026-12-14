@@ -1,0 +1,10 @@
+{
+ "name": "pto_tenant_ingress_fairshare",
+ "pto_us": 65.4,
+ "cann_baseline_us": 177.6,
+ "speedup_vs_cann": 2.7156,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

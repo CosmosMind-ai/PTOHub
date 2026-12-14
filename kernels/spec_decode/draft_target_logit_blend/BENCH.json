@@ -1,0 +1,10 @@
+{
+ "name": "draft_target_logit_blend",
+ "pto_us": 124.1,
+ "cann_baseline_us": 285.3,
+ "speedup_vs_cann": 2.299,
+ "maxdiff": 5.960464477539063e-08,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

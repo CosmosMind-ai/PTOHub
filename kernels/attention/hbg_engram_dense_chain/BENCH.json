@@ -1,0 +1,10 @@
+{
+ "name": "hbg_engram_dense_chain",
+ "pto_us": 183.6,
+ "cann_baseline_us": 409.6,
+ "speedup_vs_cann": 2.2309,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

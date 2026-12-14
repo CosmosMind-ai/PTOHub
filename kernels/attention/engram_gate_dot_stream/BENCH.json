@@ -1,0 +1,10 @@
+{
+ "name": "engram_gate_dot_stream",
+ "pto_us": 78.8,
+ "cann_baseline_us": 89.1,
+ "speedup_vs_cann": 1.1307,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

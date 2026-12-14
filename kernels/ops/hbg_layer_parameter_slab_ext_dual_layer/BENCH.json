@@ -1,0 +1,10 @@
+{
+ "name": "hbg_layer_parameter_slab_ext_dual_layer",
+ "pto_us": 40.4,
+ "cann_baseline_us": 57.7,
+ "speedup_vs_cann": 1.4282,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

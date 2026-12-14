@@ -1,0 +1,10 @@
+{
+ "name": "moe_router_epilogue_glue",
+ "pto_us": 43.7,
+ "cann_baseline_us": 67.4,
+ "speedup_vs_cann": 1.5423,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

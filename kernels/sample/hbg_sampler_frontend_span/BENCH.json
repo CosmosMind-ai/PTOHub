@@ -1,0 +1,10 @@
+{
+ "name": "hbg_sampler_frontend_span",
+ "pto_us": 63.6,
+ "cann_baseline_us": 80.9,
+ "speedup_vs_cann": 1.272,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

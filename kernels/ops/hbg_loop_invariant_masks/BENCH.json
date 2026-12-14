@@ -1,0 +1,10 @@
+{
+ "name": "hbg_loop_invariant_masks",
+ "pto_us": 42.1,
+ "cann_baseline_us": 133.1,
+ "speedup_vs_cann": 3.1615,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,59 @@
+diff --git a/vllm/v1/core/sched/scheduler.py b/vllm/v1/core/sched/scheduler.py
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -359,6 +359,55 @@ class Scheduler(SchedulerInterface):
+         # async KV loads). Their remaining-block reservation gates async loads.
+         self._inflight_prefills: set[Request] = set()
+ 
++    def _gate_is_prefill_request(
++        self, request: Request, num_computed_tokens: int | None = None
++    ) -> bool:
++        """Whether scheduling ``request`` in this step computes prompt tokens.
++
++        This is the gate's working definition of "the request is prefilling":
++        its computed token count is still below its prompt length (the same
++        boundary the P2 crash/pollution repro exercises). Decode requests with
++        in-flight output placeholders reported as ``is_prefill_chunk`` (PP/async
++        pipelining) are deliberately *not* treated as prefills here: they only
++        append a handful of output tokens and must stay in decode-only steps.
++        """
++        computed = (
++            request.num_computed_tokens
++            if num_computed_tokens is None
++            else num_computed_tokens
++        )
++        return computed < request.num_prompt_tokens
++
++    def _gate_has_prefill_work(self) -> bool:
++        """Whether any request could be scheduled as prefill work this step.
++
++        A running prefill chunk always counts (it already holds blocks). A
++        waiting request only counts if there is room in the running batch and
++        the request is not currently blocked on an external dependency.
++        """
++        try:
++            for request in self.running:
++                if self._gate_is_prefill_request(request):
++                    return True
++        except Exception:
++            if any(self._gate_is_prefill_request(req) for req in self.running):
++                return True
++        num_running = len(self.running) + self.num_waiting_for_streaming_input
++        if num_running >= self.max_num_running_reqs:
++            return False
++        for queue in (self.waiting, self.skipped_waiting):
++            for request in queue:
++                if self._is_blocked_waiting_status(request.status):
++                    continue
++                if (
++                    request.num_stale_output_tokens > 0
++                    and not request.drop_stale_output
++                ):
++                    continue
++                if request.num_computed_tokens < request.num_tokens:
++                    return True
++        return False
++
+     def _mamba_block_aligned_split(
+         self,
+         request: Request,

@@ -1,0 +1,10 @@
+{
+ "name": "engram_conv_residual_emit_chain",
+ "pto_us": 47.3,
+ "cann_baseline_us": 50.2,
+ "speedup_vs_cann": 1.0613,
+ "maxdiff": 4.76837158203125e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

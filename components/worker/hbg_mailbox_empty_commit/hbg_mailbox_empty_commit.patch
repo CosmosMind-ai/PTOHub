@@ -1,0 +1,25 @@
+diff --git a/vllm_ascend/_310p/worker_310p.py b/vllm_ascend/_310p/worker_310p.py
+--- a/vllm_ascend/_310p/worker_310p.py
++++ b/vllm_ascend/_310p/worker_310p.py
+@@ -44,10 +44,20 @@
+ 
++    @staticmethod
++    def _ensure_non_jit_compile_mode():
++        """Skip a redundant compile-mode write during device initialization."""
++        try:
++            already_disabled = torch_npu.npu.is_jit_compile_false()
++        except Exception:
++            already_disabled = False
++        if already_disabled is not True:
++            torch_npu.npu.set_compile_mode(jit_compile=False)
++
+     def init_device(self):
+         self.device = self._init_device()
+-        torch_npu.npu.set_compile_mode(jit_compile=False)
++        self._ensure_non_jit_compile_mode()
+ 
+         init_workspace_manager(self.device, num_ubatches=1)
+         self.model_runner = self._create_model_runner()
+ 
+     def save_sharded_state(
+         self,

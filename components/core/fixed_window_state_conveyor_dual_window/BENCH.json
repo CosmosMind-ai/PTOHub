@@ -1,0 +1,10 @@
+{
+ "name": "fixed_window_state_conveyor_dual_window",
+ "pto_us": 45.0,
+ "cann_baseline_us": 65.5,
+ "speedup_vs_cann": 1.46,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:52",
+ "protocol": "docs/measurement.md"
+}

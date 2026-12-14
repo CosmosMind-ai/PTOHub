@@ -1,0 +1,97 @@
+diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/deepseek_v41/indexer.py
+--- a/vllm_ascend/models/deepseek_v41/indexer.py
++++ b/vllm_ascend/models/deepseek_v41/indexer.py
+@@ -207,10 +207,10 @@
+             return selected, candidates
+ 
+-        from .pto_indexer_query_rowcodec import quantize_query_with_pto
++        from .pto_indexer_query_static_quant_pack import quantize_query_static
+ 
+-        quantized_query, query_scale = quantize_query_with_pto(
++        quantized_query, query_scale = quantize_query_static(
+             query, quantize_indexer_query
+         )
+         weights = weights.to(torch.float16)
+         key, key_scale = source_cache
+         key_scale = key_scale.squeeze(-1)  # Preserve the Hybrid cache page stride.
+diff --git a/vllm_ascend/models/deepseek_v41/pto_indexer_query_static_quant_pack.py b/vllm_ascend/models/deepseek_v41/pto_indexer_query_static_quant_pack.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_indexer_query_static_quant_pack.py
+@@ -0,0 +1,76 @@
++"""Opt-in static FP16 query quantization for the V4.1 indexer.
++
++The supplied smoke benchmark times CANN, not this PTO kernel. Enable only
++after checking numerical parity and captured device time on production inputs.
++"""
++
++import os
++
++import torch
++
++from .pto_indexer_query_rowcodec import quantize_query_with_pto
++
++
++_ENABLED = os.getenv("VLLM_ASCEND_PTO_INDEXER_STATIC_QUANT_PACK") == "1"
++_CAPTURE_TOKENS = frozenset((6, 12, 24, 48, 96, 192))
++_WARMED = {}
++
++
++def _build_kernel(tokens, heads, width):
++    import pypto
++
++    rows = tokens * heads
++    matrix_shape = (rows, width)
++    scale_shape = (rows, 1)
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def kernel(
++        query: pypto.Tensor(matrix_shape, pypto.DT_FP16),
++        packed: pypto.Tensor(matrix_shape, pypto.DT_INT8),
++        scale_out: pypto.Tensor(scale_shape, pypto.DT_FP32),
++    ):
++        pypto.set_vec_tile_shapes(2, 128)
++        values = pypto.cast(query, pypto.DT_FP32)
++        absmax = pypto.amax(pypto.abs(values), dim=-1, keepdim=True)
++        scale = pypto.div(absmax, 127.0)
++        safe_scale = pypto.maximum(scale, 1.0e-12)
++        multiplier = pypto.reciprocal(safe_scale)
++        rounded = pypto.cast(
++            pypto.mul(values, multiplier), pypto.DT_INT32, pypto.CastMode.CAST_RINT
++        )
++        packed[:] = pypto.cast(rounded, pypto.DT_INT8)
++        scale_out[:] = scale
++
++    return kernel
++
++
++def quantize_query_static(query, fallback):
++    if (
++        not _ENABLED
++        or query.device.type != "npu"
++        or query.dtype != torch.float16
++        or query.ndim != 3
++        or query.shape[0] not in _CAPTURE_TOKENS
++        or query.shape[1] not in (32, 64)
++        or query.shape[2] != 128
++        or not query.is_contiguous()
++    ):
++        return quantize_query_with_pto(query, fallback)
++
++    tokens, heads, width = query.shape
++    key = (query.device, tokens, heads, width)
++    try:
++        kernel = _WARMED.get(key)
++        if kernel is not None or not torch.npu.is_current_stream_capturing():
++            if kernel is None:
++                kernel = _build_kernel(tokens, heads, width)
++            packed = torch.empty_like(query, dtype=torch.int8)
++            scales = torch.empty((tokens, heads), device=query.device, dtype=torch.float32)
++            kernel(query.view(-1, width), packed.view(-1, width), scales.view(-1, 1))
++            if key not in _WARMED:
++                _WARMED[key] = kernel
++            return packed, scales
++    except Exception:
++        _WARMED.pop(key, None)
++
++    return quantize_query_with_pto(query, fallback)

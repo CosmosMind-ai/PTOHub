@@ -1,0 +1,43 @@
+diff --git a/vllm/v1/core/sched/scheduler.py b/vllm/v1/core/sched/scheduler.py
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -457,6 +457,39 @@ class Scheduler(SchedulerInterface):
+         req_to_new_blocks: dict[str, KVCacheBlocks] = {}
+         num_scheduled_tokens: dict[str, int] = {}
+         token_budget = self.max_num_scheduled_tokens
++        if self._adaptive_bat is not None:
++            # [V41-ADAPTIVE-BAT] pick this step's budget from instantaneous
++            # load. Only resizes *new* prefill chunks scheduled this step;
++            # `high` is clamped to the launch max so the end-of-schedule
++            # assert (total <= max_num_scheduled_tokens) still holds, and
++            # decode needs (<= max_seqs * (1+spec_tokens)) fit in `low`.
++            low, high, thresh = self._adaptive_bat
++            launch_max = self.max_num_scheduled_tokens
++            high = launch_max if high <= 0 else min(high, launch_max)
++            low = min(low, high)
++            load = None
++            picked = high
++            if low != high:
++                try:
++                    running_load = len(self.running)
++                    if running_load <= thresh:
++                        load = (running_load + len(self.waiting)
++                                + len(self.skipped_waiting))
++                        picked = high if load > thresh else low
++                except Exception:
++                    load = (len(self.running) + len(self.waiting)
++                            + len(self.skipped_waiting))
++                    picked = high if load > thresh else low
++            if picked != self._adaptive_bat_prev:
++                if load is None:
++                    load = (len(self.running) + len(self.waiting)
++                            + len(self.skipped_waiting))
++                logger.info(
++                    "[adaptive_bat] budget %d -> %d (load=%d, thresh=%d, "
++                    "launch_max=%d)",
++                    self._adaptive_bat_prev, picked, load, thresh, launch_max)
++                self._adaptive_bat_prev = picked
++            token_budget = picked
+         if self._pause_state == PauseState.PAUSED_ALL:
+             # Do not schedule any requests when paused.
+             token_budget = 0

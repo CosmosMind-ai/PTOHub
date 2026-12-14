@@ -1,0 +1,10 @@
+{
+ "name": "hbg_layer_param_fence_fold",
+ "pto_us": 47.8,
+ "cann_baseline_us": 182.4,
+ "speedup_vs_cann": 3.82,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:53",
+ "protocol": "docs/measurement.md"
+}

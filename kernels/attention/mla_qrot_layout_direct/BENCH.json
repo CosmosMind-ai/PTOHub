@@ -1,0 +1,10 @@
+{
+ "name": "mla_qrot_layout_direct",
+ "pto_us": 59.6,
+ "cann_baseline_us": 80.3,
+ "speedup_vs_cann": 1.35,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:53",
+ "protocol": "docs/measurement.md"
+}

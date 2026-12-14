@@ -1,0 +1,10 @@
+{
+ "name": "hbg_engram_window_parity_ext",
+ "pto_us": 48.3,
+ "cann_baseline_us": 69.8,
+ "speedup_vs_cann": 1.4451,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

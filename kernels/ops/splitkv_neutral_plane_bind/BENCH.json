@@ -1,0 +1,10 @@
+{
+ "name": "splitkv_neutral_plane_bind",
+ "pto_us": 129.1,
+ "cann_baseline_us": 260.5,
+ "speedup_vs_cann": 2.0178,
+ "maxdiff": 0.015625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

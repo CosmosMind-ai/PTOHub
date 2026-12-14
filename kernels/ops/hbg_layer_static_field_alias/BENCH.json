@@ -1,0 +1,10 @@
+{
+ "name": "hbg_layer_static_field_alias",
+ "pto_us": 63.1,
+ "cann_baseline_us": 75.3,
+ "speedup_vs_cann": 1.1933,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

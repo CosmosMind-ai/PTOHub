@@ -1,0 +1,10 @@
+{
+ "name": "sampler_race_ephemeral_prob",
+ "pto_us": 382.5,
+ "cann_baseline_us": 437.3,
+ "speedup_vs_cann": 1.1433,
+ "maxdiff": 2.430822121368692e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

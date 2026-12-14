@@ -1,0 +1,10 @@
+{
+ "name": "engram_shortconv_residual_cast_tile_fold",
+ "pto_us": 91.6,
+ "cann_baseline_us": 135.9,
+ "speedup_vs_cann": 1.4836,
+ "maxdiff": 0.001953125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

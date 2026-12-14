@@ -1,0 +1,10 @@
+{
+ "name": "engram_shortconv_state_emit",
+ "pto_us": 75.6,
+ "cann_baseline_us": 294.5,
+ "speedup_vs_cann": 3.8955,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

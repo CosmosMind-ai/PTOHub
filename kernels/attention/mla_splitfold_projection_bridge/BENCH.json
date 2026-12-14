@@ -1,0 +1,10 @@
+{
+ "name": "mla_splitfold_projection_bridge",
+ "pto_us": 59.9,
+ "cann_baseline_us": 70.5,
+ "speedup_vs_cann": 1.177,
+ "maxdiff": 0.003597122384235263,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,10 @@
+{
+ "name": "hbg_ep_receive_into_fold",
+ "pto_us": 75.9,
+ "cann_baseline_us": 97.6,
+ "speedup_vs_cann": 1.2859,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

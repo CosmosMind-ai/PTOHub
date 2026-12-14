@@ -1,0 +1,10 @@
+{
+ "name": "hbg_layer_slab_prefetch_window2",
+ "pto_us": 64.3,
+ "cann_baseline_us": 68.9,
+ "speedup_vs_cann": 1.0715,
+ "maxdiff": 0.00048804283142089844,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

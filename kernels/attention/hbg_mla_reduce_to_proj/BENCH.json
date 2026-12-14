@@ -1,0 +1,10 @@
+{
+ "name": "hbg_mla_reduce_to_proj",
+ "pto_us": 931.8,
+ "cann_baseline_us": 1106.6,
+ "speedup_vs_cann": 1.1876,
+ "maxdiff": 0.0078125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

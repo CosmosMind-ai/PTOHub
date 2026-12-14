@@ -1,0 +1,129 @@
+diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/deepseek_v41/indexer.py
+--- a/vllm_ascend/models/deepseek_v41/indexer.py
++++ b/vllm_ascend/models/deepseek_v41/indexer.py
+@@ -202,7 +202,11 @@
+                 candidates = torch.full(candidate_shape, -1, dtype=torch.int32, device=query.device)
+             return selected, candidates
+ 
+-        quantized_query, query_scale = quantize_indexer_query(query)
++        from .pto_indexer_query_rowcodec import quantize_query_with_pto
++
++        quantized_query, query_scale = quantize_query_with_pto(
++            query, quantize_indexer_query
++        )
+         weights = weights.to(torch.float16)
+         key, key_scale = source_cache
+         key_scale = key_scale.squeeze(-1)  # Preserve the Hybrid cache page stride.
+diff --git a/vllm_ascend/models/deepseek_v41/pto_indexer_query_rowcodec.py b/vllm_ascend/models/deepseek_v41/pto_indexer_query_rowcodec.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_indexer_query_rowcodec.py
+@@ -0,0 +1,108 @@
++"""Static PyPTO rowcodec for the V4.1 QLI query path."""
++
++from threading import Lock
++
++import torch
++import torch_npu
++
++try:
++    import pypto
++except Exception:
++    pypto = None
++
++
++_HEADS = 64
++_WIDTH = 128
++_BUCKETS = frozenset((6, 12, 24, 48, 96, 192))
++_KERNELS = {}
++_BUILD_LOCK = Lock()
++
++
++def _build_kernel(tokens):
++    rows = tokens * _HEADS
++    tile_rows = 8 if tokens == 6 else 16
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def rowcodec(
++        query: pypto.Tensor((rows, _WIDTH), pypto.DT_BF16),
++        codes: pypto.Tensor((rows, _WIDTH), pypto.DT_INT8),
++        scales: pypto.Tensor((rows, 1), pypto.DT_FP32),
++    ):
++        pypto.set_vec_tile_shapes(tile_rows, _WIDTH)
++
++        query_fp32 = pypto.cast(query, pypto.DT_FP32)
++        peak = pypto.reshape(pypto.amax(pypto.abs(query_fp32), -1), [rows, 1])
++        delta = pypto.sub(peak, 2.0 ** -120)
++        correction = pypto.mul(pypto.sub(pypto.abs(delta), delta), 0.5)
++        denom = pypto.add(peak, correction)
++
++        normalized = pypto.div(pypto.mul(query_fp32, 127.0), denom)
++        biased = pypto.add(normalized, 12582912.0)
++        rounded = pypto.sub(biased, 12582912.0)
++        rounded_fp16 = pypto.cast(rounded, pypto.DT_FP16)
++        codes[:] = pypto.cast(rounded_fp16, pypto.DT_INT8)
++        scales[:] = pypto.div(peak, 127.0)
++
++    return rowcodec
++
++
++def _launch(kernel, query):
++    tokens = query.shape[0]
++    rows = tokens * _HEADS
++    codes = torch.empty((tokens, _HEADS, _WIDTH), dtype=torch.int8, device=query.device)
++    scales = torch.empty((tokens, _HEADS), dtype=torch.float32, device=query.device)
++    kernel(
++        query.view(rows, _WIDTH),
++        codes.view(rows, _WIDTH),
++        scales.view(rows, 1),
++    )
++    return codes, scales
++
++
++def _try_pto(query):
++    if pypto is None or query.ndim != 3:
++        return None
++    tokens = query.shape[0]
++    if (
++        tokens not in _BUCKETS
++        or query.shape[1:] != (_HEADS, _WIDTH)
++        or query.dtype != torch.bfloat16
++        or query.device.type != "npu"
++        or not query.is_contiguous()
++        or query.storage_offset() != 0
++        or query.is_neg()
++    ):
++        return None
++    if (
++        torch.npu.current_device() != query.device.index
++        or torch_npu.get_npu_format(query) != 2
++    ):
++        return None
++
++    key = (query.device, tokens)
++    kernel = _KERNELS.get(key)
++    if kernel is not None:
++        return _launch(kernel, query)
++    if key in _KERNELS or torch.npu.is_current_stream_capturing():
++        return None
++
++    with _BUILD_LOCK:
++        if key not in _KERNELS:
++            _KERNELS[key] = None
++            kernel = _build_kernel(tokens)
++            result = _launch(kernel, query)
++            _KERNELS[key] = kernel
++            return result
++        kernel = _KERNELS[key]
++    return None if kernel is None else _launch(kernel, query)
++
++
++def quantize_query_with_pto(query, fallback):
++    """Use only eager-warmed kernels in capture; fall back on dispatch errors."""
++    try:
++        result = _try_pto(query)
++    except Exception:
++        result = None
++    if result is not None:
++        return result
++    return fallback(query)

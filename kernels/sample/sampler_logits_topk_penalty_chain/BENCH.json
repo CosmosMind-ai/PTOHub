@@ -1,0 +1,10 @@
+{
+ "name": "sampler_logits_topk_penalty_chain",
+ "pto_us": 194.7,
+ "cann_baseline_us": 263.4,
+ "speedup_vs_cann": 1.3529,
+ "maxdiff": 1.9073486328125e-06,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

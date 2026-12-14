@@ -1,0 +1,127 @@
+diff --git a/vllm_ascend/models/deepseek_v41/pto_hbg_rotary_operand_lifetime.py b/vllm_ascend/models/deepseek_v41/pto_hbg_rotary_operand_lifetime.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_hbg_rotary_operand_lifetime.py
+@@ -0,0 +1,102 @@
++import torch
++
++try:
++    import pypto
++except Exception:
++    pypto = None
++
++
++BUCKETS = (6, 12, 24, 48, 96, 192)
++HEADS = 64
++ROPE_DIM = 64
++_WARMED_KERNELS = {}
++
++
++def _build_kernel(tokens):
++    rows = tokens * HEADS
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def rotary_p(
++        query: pypto.Tensor((rows, ROPE_DIM), pypto.DT_BF16),
++        rotated: pypto.Tensor((rows, ROPE_DIM), pypto.DT_BF16),
++        cosine: pypto.Tensor((rows, ROPE_DIM), pypto.DT_BF16),
++        sine: pypto.Tensor((rows, ROPE_DIM), pypto.DT_BF16),
++        output: pypto.Tensor((rows, ROPE_DIM), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(16, 64)
++        output[:] = query * cosine + rotated * sine
++
++    return rotary_p
++
++
++def _pack_phase(phase, tokens):
++    return (
++        phase.reshape(tokens, 1, ROPE_DIM)
++        .expand(tokens, HEADS, ROPE_DIM)
++        .reshape(tokens * HEADS, ROPE_DIM)
++    )
++
++
++def _try_rotary(query, cosine, sine, rotary_mode, partial_slice):
++    if pypto is None or rotary_mode != "interleave":
++        return False
++    if (
++        query.ndim != 4
++        or query.shape[1:3] != (1, HEADS)
++        or not query.is_contiguous()
++        or query.device.type != "npu"
++        or query.dtype != torch.bfloat16
++    ):
++        return False
++    tokens, _, _, width = query.shape
++    if tokens not in BUCKETS or width < ROPE_DIM:
++        return False
++    if tuple(partial_slice) != (width - ROPE_DIM, width):
++        return False
++    phase_shapes = ((tokens, ROPE_DIM), (tokens, 1, 1, ROPE_DIM))
++    for phase in (cosine, sine):
++        if (
++            phase.shape not in phase_shapes
++            or phase.device != query.device
++            or phase.dtype != query.dtype
++        ):
++            return False
++    if torch.npu.current_device() != query.device.index:
++        return False
++    capturing = torch.npu.is_current_stream_capturing()
++    cache_key = (query.device.index, tokens)
++    kernel = _WARMED_KERNELS.get(cache_key)
++    if kernel is None:
++        if capturing:
++            return False
++        kernel = _build_kernel(tokens)
++
++    rope = query[..., width - ROPE_DIM : width]
++    packed_query = rope.contiguous().view(-1, ROPE_DIM)
++    rotated = torch.stack(
++        (-rope[..., 1::2], rope[..., ::2]), dim=-1
++    ).view(-1, ROPE_DIM)
++    packed_cosine = _pack_phase(cosine, tokens)
++    packed_sine = _pack_phase(sine, tokens)
++    output = torch.empty_like(packed_query)
++    kernel(packed_query, rotated, packed_cosine, packed_sine, output)
++    if not capturing:
++        _WARMED_KERNELS.setdefault(cache_key, kernel)
++    rope.copy_(output.view_as(rope))
++    return True
++
++
++def inplace_partial_rotary_mul(query, cos, sin, *, rotary_mode, partial_slice):
++    """Cache only eagerly launched kernels, never position-dependent operands."""
++    try:
++        if _try_rotary(query, cos, sin, rotary_mode, partial_slice):
++            return
++    except Exception:
++        pass
++    return torch.ops._C_ascend.inplace_partial_rotary_mul(
++        query,
++        cos,
++        sin,
++        rotary_mode=rotary_mode,
++        partial_slice=partial_slice,
++    )
+diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/deepseek_v41/indexer.py
+--- a/vllm_ascend/models/deepseek_v41/indexer.py
++++ b/vllm_ascend/models/deepseek_v41/indexer.py
+@@ -132,13 +132,15 @@
+     ):
+         """Score index K, optionally filter blocks, then return position TopK."""
++        from .pto_hbg_rotary_operand_lifetime import inplace_partial_rotary_mul
++
+         query = self._output(self.wq_b, qr).unflatten(-1, (self.n_heads, self.width))
+-        torch.ops._C_ascend.inplace_partial_rotary_mul(
++        inplace_partial_rotary_mul(
+             query.unsqueeze(1),
+             cos,
+             sin,
+             rotary_mode="interleave",
+             partial_slice=[self.width - self.rope_width, self.width],
+         )
+         weights = self._output(self.weights_proj, hidden_states)
+         weights = weights.float() * self.weights_scale
+ 

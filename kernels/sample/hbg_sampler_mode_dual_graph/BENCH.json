@@ -1,0 +1,10 @@
+{
+ "name": "hbg_sampler_mode_dual_graph",
+ "pto_us": 21.1,
+ "cann_baseline_us": 50.7,
+ "speedup_vs_cann": 2.4028,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

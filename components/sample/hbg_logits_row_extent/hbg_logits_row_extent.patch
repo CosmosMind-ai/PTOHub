@@ -1,0 +1,70 @@
+diff --git a/vllm/v1/sample/ops/topk_topp_sampler.py b/vllm/v1/sample/ops/topk_topp_sampler.py
+--- a/vllm/v1/sample/ops/topk_topp_sampler.py
++++ b/vllm/v1/sample/ops/topk_topp_sampler.py
+@@ -3,6 +3,9 @@
+ 
+ 
++from collections.abc import Callable
++from functools import wraps
++
+ import torch
+ import torch.nn as nn
+ 
+ from vllm import envs
+@@ -83,12 +86,56 @@
+     """
+ 
++    def _with_hbg_logits_replay(self, native):
++        """Select a worker-bound FULL_DECODE_ONLY replay before launch.
++
++        The selector must use the scheduler's host-side live-row count and
++        return None unless the current invocation matches a captured graph.
++        The worker owns the graph and its input/output bindings. It may publish
++        a selector only after verifying the probability hook in the replay trace
++        and passing the cap benchmark gate. The replay must preserve filtering,
++        sorting, and RNG consumption and only narrow the softmax consumer.
++        Selection itself must not launch work or mutate sampler inputs.
++        """
++        @wraps(native)
++        def forward(*args, **kwargs):
++            selector = self._hbg_logits_replay_selector
++            if selector is None:
++                return native(*args, **kwargs)
++
++            replay = None
++            try:
++                logits = args[0] if args else kwargs.get("logits")
++                if (
++                    isinstance(logits, torch.Tensor)
++                    and logits.device.type == "npu"
++                    and logits.shape == (192, 129280)
++                    and logits.dtype == torch.float32
++                    and logits.is_contiguous()
++                ):
++                    selected = selector(*args, **kwargs)
++                    if selected is not None and selected[0] in (6, 24, 96):
++                        replay = selected[1]
++            except Exception:
++                return native(*args, **kwargs)
++
++            if replay is None:
++                return native(*args, **kwargs)
++            return replay()
++
++        return forward
++
+     def __init__(
+         self,
+         logprobs_mode: LogprobsMode = "raw_logprobs",
+         use_fp64_gumbel: bool = False,
+     ) -> None:
+         super().__init__()
+         self.logprobs_mode = logprobs_mode
+         self.use_fp64_gumbel = use_fp64_gumbel
++        self._hbg_logits_replay_selector: (
++            Callable[..., tuple[int, Callable[[], tuple]] | None] | None
++        ) = None
++        if current_platform.device_type == "npu":
++            self.forward_native = self._with_hbg_logits_replay(self.forward_native)
+         if current_platform.is_cuda():
+             # FlashInfer doesn't expose post-top-k/top-p logits/logprobs,

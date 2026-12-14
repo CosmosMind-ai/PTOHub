@@ -1,0 +1,44 @@
+diff --git a/vllm_ascend/distributed/kv_transfer/kv_p2p/sfa_pd_rd2h/worker.py b/vllm_ascend/distributed/kv_transfer/kv_p2p/sfa_pd_rd2h/worker.py
+--- a/vllm_ascend/distributed/kv_transfer/kv_p2p/sfa_pd_rd2h/worker.py
++++ b/vllm_ascend/distributed/kv_transfer/kv_p2p/sfa_pd_rd2h/worker.py
+@@ -848,20 +848,39 @@
+         In pull mode D reads P's KV via memfabric; this waits until D replies
+         with READ_DONE or READ_FAILED before P reuses the KV buffer for a later
+         layer, so D is no longer reading before P overwrites it.
++
++        Probe the ready prefix without blocking and check each slot's error.
++        At the first unavailable completion, use the original wait path for
++        that slot and the remainder.
+         """
+         if self.kv_send_layer_thread is None:
+             return
+         if layer_idx not in self.layer_storage_slots:
+             raise RuntimeError(f"SFA layerwise reuse mapping is missing layer {layer_idx}")
+         storage_slots = self.layer_storage_slots[layer_idx]
+         if storage_slots:
++            probe_prefix = True
+             for slot_id in storage_slots:
++                event = self.kv_send_layer_thread.get_storage_send_event(slot_id)
++                if probe_prefix and event is not None:
++                    try:
++                        completed = event.wait(timeout=0)
++                    except Exception:
++                        completed = False
++                    if completed:
++                        error = self.kv_send_layer_thread.get_storage_error(slot_id)
++                        if error is not None:
++                            raise RuntimeError(
++                                f"D failed to read physical KV storage slot {slot_id} for layer {layer_idx}: {error}"
++                            )
++                        continue
++                probe_prefix = False
+                 self._wait_for_pd_read_completion(
+-                    self.kv_send_layer_thread.get_storage_send_event(slot_id),
++                    event,
+                     lambda slot_id=slot_id: self.kv_send_layer_thread.get_storage_error(slot_id),
+                     f"physical KV storage slot {slot_id} for layer {layer_idx}",
+                 )
+ 
+     def shutdown(self) -> None:
+         if self.kv_send_layer_thread is not None:
+             self.kv_send_layer_thread.stop()

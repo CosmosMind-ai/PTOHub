@@ -1,0 +1,17 @@
+diff --git a/vllm_ascend/device/device_op.py b/vllm_ascend/device/device_op.py
+--- a/vllm_ascend/device/device_op.py
++++ b/vllm_ascend/device/device_op.py
+@@ -679,7 +679,13 @@
+     @staticmethod
+     def chunk_scaled_dot_kkt_fwd(
+         num_core, bh_step, task_num, k, beta, g_cumsum, A, cu_seqlens, chunk_indices, T, B, H, Hg, K, BT, BK
+     ):
++        try:
++            if type(num_core) is int and num_core == 0:
++                return A
++        except Exception:
++            pass
++
+         chunk_scaled_dot_kkt_fwd_kernel[(num_core,)](
+             k=k,
+             beta=beta,

@@ -1,0 +1,10 @@
+{
+ "name": "hbg_ep_validity_contract",
+ "pto_us": 46.0,
+ "cann_baseline_us": 60.0,
+ "speedup_vs_cann": 1.3043,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

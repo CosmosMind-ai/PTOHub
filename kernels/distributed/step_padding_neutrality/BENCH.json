@@ -1,0 +1,10 @@
+{
+ "name": "step_padding_neutrality",
+ "pto_us": 64.9,
+ "cann_baseline_us": 69.8,
+ "speedup_vs_cann": 1.0755,
+ "maxdiff": 0.015625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

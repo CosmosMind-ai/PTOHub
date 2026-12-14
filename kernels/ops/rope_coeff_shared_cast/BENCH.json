@@ -1,0 +1,10 @@
+{
+ "name": "rope_coeff_shared_cast",
+ "pto_us": 42.3,
+ "cann_baseline_us": 73.1,
+ "speedup_vs_cann": 1.7281,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

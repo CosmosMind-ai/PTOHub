@@ -1,0 +1,20 @@
+diff --git a/vllm_ascend/compilation/breakable_aclgraph.py b/vllm_ascend/compilation/breakable_aclgraph.py
+--- a/vllm_ascend/compilation/breakable_aclgraph.py
++++ b/vllm_ascend/compilation/breakable_aclgraph.py
+@@ -83,9 +83,15 @@
+         forward_context = get_forward_context()
+         if forward_context.cudagraph_runtime_mode == CUDAGraphMode.FULL:
+             # Match ACLGraphWrapper's ordering between async attention
+             # parameter updates and the previous/current FULL graph replay.
+             is_draft_eagle = _EXTRA_CTX.is_draft_model and self.use_eagle
+             if not self.enable_enpu and not is_draft_eagle:
+-                torch.npu.current_stream().synchronize()
++                replay_stream = torch.npu.current_stream()
++                try:
++                    stream_idle = replay_stream.query()
++                except (AttributeError, RuntimeError):
++                    stream_idle = False
++                if not stream_idle:
++                    replay_stream.synchronize()
+         super()._replay(entry, args, kwargs)
+         return entry.output

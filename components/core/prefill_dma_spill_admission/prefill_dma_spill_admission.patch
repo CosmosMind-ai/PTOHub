@@ -1,0 +1,98 @@
+diff --git a/vllm/v1/core/sched/scheduler.py b/vllm/v1/core/sched/scheduler.py
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -476,15 +476,91 @@ class Scheduler(SchedulerInterface):
+ 
+         # DP prefill balancing: on a throttled (non-cadence-aligned) step, defer
+         # all prefill compute unless saturated.
+-        defer_prefills = (
+-            throttle_prefills and not self.prefill_capacity_bound
+-        ) and any(not r.is_prefill_chunk for r in self.running)
++        defer_prefills = False
++        if throttle_prefills and not self.prefill_capacity_bound:
++            try:
++                for running_request in self.running:
++                    if not running_request.is_prefill_chunk:
++                        defer_prefills = True
++                        break
++            except Exception:
++                defer_prefills = any(
++                    not request.is_prefill_chunk for request in self.running
++                )
+ 
++        # Admission gate (VLLM_ADMISSION_GATE=1): decide up front whether this
++        # step is a prefill-only step or a decode-only step. The two request
++        # classes must never share a SchedulerOutput (P2 hybrid crash/pollution).
++        gate_enabled = self.admission_gate_enabled
++        if (
++            not gate_enabled
++            and not defer_prefills
++            and not throttle_prefills
++            and token_budget >= 4
++            and len(self.running) > 1
++        ):
++            try:
++                self._reserve_running_prefill_finishes(token_budget)
++            except Exception:
++                pass
++        gate_prefill_step = False
++        gate_prefill_done = False
++        gate_prefill_admitted = 0
++        gate_step_deferred_decode_reqs = 0
++        gate_async_admission = False
++        if gate_enabled:
++            if self._gate_force_decode_steps > 0:
++                # A previous prefill-only attempt could not schedule anything;
++                # let running decodes make progress before retrying prefills.
++                self._gate_force_decode_steps -= 1
++            elif token_budget > 0 and not defer_prefills:
++                try:
++                    has_admission_candidates = (
++                        bool(self.running)
++                        or len(self.waiting) > 0
++                        or len(self.skipped_waiting) > 0
++                    )
++                except Exception:
++                    has_admission_candidates = True
++                if has_admission_candidates:
++                    gate_prefill_step = self._gate_has_prefill_work()
++
++        bucket_shadow_checked = gate_enabled or defer_prefills
+         # First, schedule the RUNNING requests.
+         req_index = 0
+         while req_index < len(self.running) and token_budget > 0:
+             request = self.running[req_index]
+ 
++            if (
++                not bucket_shadow_checked
++                and not prefill_scheduled
++                and 0 < len(num_scheduled_tokens) <= 192
++                and request.is_prefill_chunk
++            ):
++                bucket_shadow_checked = True
++                try:
++                    decode_tokens = sum(num_scheduled_tokens.values())
++                    if decode_tokens in (6, 24, 96, 192) and all(
++                        not selected.is_prefill_chunk
++                        for selected in scheduled_running_reqs
++                    ):
++                        hits = getattr(
++                            self, "_decode_bucket_running_shadow_hits", None
++                        )
++                        if hits is None:
++                            hits = {}
++                            self._decode_bucket_running_shadow_hits = hits
++                        hits[decode_tokens] = hits.get(decode_tokens, 0) + 1
++                        logger.debug(
++                            "decode_bucket_admission_guard shadow: "
++                            "step=%d selected_decode_tokens=%d scanned_prefill=%s",
++                            self.current_step,
++                            decode_tokens,
++                            request.request_id,
++                        )
++                except Exception:
++                    pass
++
+             if (
+                 request.num_output_placeholders > 0
+                 # This is (num_computed_tokens + 1) - (num_output_placeholders - 1).

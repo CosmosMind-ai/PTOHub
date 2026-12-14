@@ -1,0 +1,10 @@
+{
+ "name": "ep_payload_abi_bridge",
+ "pto_us": 123.9,
+ "cann_baseline_us": 133.2,
+ "speedup_vs_cann": 1.0751,
+ "maxdiff": 0.0078125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

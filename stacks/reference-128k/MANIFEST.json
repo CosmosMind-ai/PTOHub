@@ -1,0 +1,280 @@
+{
+ "name": "reference-128k",
+ "pins": {
+  "vllm": "6e448d0ea9bf3d88d898b65449ca6dc2aec170ac",
+  "vllm-ascend": "e43cf1e9f5d9bead076853aa6bcacb671465de94"
+ },
+ "patches": {
+  "vllm": "vllm.patch",
+  "vllm-ascend": "vllm-ascend.patch"
+ },
+ "serving_config_env": {
+  "BAT_TOKENS": "8192",
+  "V41_KV32_REPACK": "0",
+  "V41_ADAPTIVE_BAT": "1",
+  "MOE_AG": "1",
+  "O_PROJ_2D": "1",
+  "MOE_MASK": "1",
+  "ROPE_IDXSEL": "1",
+  "PAD_SKIP": "1",
+  "ENGRAM_WKV_TP": "1",
+  "ENGRAM_JIT": "1",
+  "LOCAL_OWNER": "fast",
+  "GATE_CHUNK": "0",
+  "ENGRAM_DEVICE_INDEX": "0"
+ },
+ "members": [
+  {
+   "name": "block_table_swap_slot_compact_batch",
+   "patch": "components/worker/block_table_swap_slot_compact_batch/block_table_swap_slot_compact_batch.patch",
+   "repo": "vllm"
+  },
+  {
+   "name": "chunk_attention_boundary_reuse",
+   "patch": "components/attention/chunk_attention_boundary_reuse/chunk_attention_boundary_reuse.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "decode_bucket_admission_guard",
+   "patch": "components/core/decode_bucket_admission_guard/decode_bucket_admission_guard.patch",
+   "repo": "vllm"
+  },
+  {
+   "name": "fixed_window_state_conveyor",
+   "patch": "components/core/fixed_window_state_conveyor/fixed_window_state_conveyor.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "graph_input_dma_fence",
+   "patch": "components/platform/graph_input_dma_fence/graph_input_dma_fence.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "hbg_attention_branch_join",
+   "patch": "components/attention/hbg_attention_branch_join/hbg_attention_branch_join.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "hbg_head_major_projection_bind",
+   "patch": "components/attention/hbg_head_major_projection_bind/hbg_head_major_projection_bind.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "hbg_lmhead_output_bind",
+   "patch": "components/worker/hbg_lmhead_output_bind/hbg_lmhead_output_bind.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "hbg_lmhead_sampler_alias",
+   "patch": "components/worker/hbg_lmhead_sampler_alias/hbg_lmhead_sampler_alias.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "hbg_rotary_operand_lifetime",
+   "patch": "components/attention/hbg_rotary_operand_lifetime/hbg_rotary_operand_lifetime.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "hbg_step_field_materialize",
+   "patch": "components/core/hbg_step_field_materialize/hbg_step_field_materialize.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "hbg_step_meta_bulk_register_view",
+   "patch": "components/distributed/hbg_step_meta_bulk_register_view/hbg_step_meta_bulk_register_view.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "indexer_query_rowcodec",
+   "patch": "components/attention/indexer_query_rowcodec/indexer_query_rowcodec.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "ingress_dma_burst_isolation",
+   "patch": "components/worker/ingress_dma_burst_isolation/ingress_dma_burst_isolation.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "mla_latent_norm_rotary_pair_ext_chain",
+   "patch": "components/attention/mla_latent_norm_rotary_pair_ext_chain/mla_latent_norm_rotary_pair_ext_chain.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "prefill_admission_credit_rebalance_ext",
+   "patch": "components/core/prefill_admission_credit_rebalance_ext/prefill_admission_credit_rebalance_ext.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "prefill_dma_spill_admission",
+   "patch": "components/core/prefill_dma_spill_admission/prefill_dma_spill_admission.patch",
+   "repo": "vllm"
+  },
+  {
+   "name": "prefill_param_bank_cutover",
+   "patch": "components/worker/prefill_param_bank_cutover/prefill_param_bank_cutover.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "prefix_hotset_trim_cadence",
+   "patch": "components/core/prefix_hotset_trim_cadence/prefix_hotset_trim_cadence.patch",
+   "repo": "vllm"
+  },
+  {
+   "name": "prefix_shared_fill_owner",
+   "patch": "components/platform/prefix_shared_fill_owner/prefix_shared_fill_owner.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "pto_host_side_compute_overlap_window",
+   "patch": "components/platform/pto_host_side_compute_overlap_window/pto_host_side_compute_overlap_window.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "pto_ingress_backpressure_feedback",
+   "patch": "components/worker/pto_ingress_backpressure_feedback/pto_ingress_backpressure_feedback.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "pto_prefill_batch_publish_rollback",
+   "patch": "components/worker/pto_prefill_batch_publish_rollback/pto_prefill_batch_publish_rollback.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "pto_prefill_fence_domain_split",
+   "patch": "components/worker/pto_prefill_fence_domain_split/pto_prefill_fence_domain_split.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "pto_prefill_fifo_dma_antibubble",
+   "patch": "components/worker/pto_prefill_fifo_dma_antibubble/pto_prefill_fifo_dma_antibubble.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "pto_prefill_gap_ticket",
+   "patch": "components/core/pto_prefill_gap_ticket/pto_prefill_gap_ticket.patch",
+   "repo": "vllm"
+  },
+  {
+   "name": "pto_prefill_param_affine_patch",
+   "patch": "components/worker/pto_prefill_param_affine_patch/pto_prefill_param_affine_patch.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "pto_prefix_alignment_hysteresis__polish1",
+   "patch": "components/attention/pto_prefix_alignment_hysteresis__polish1/pto_prefix_alignment_hysteresis__polish1.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "pto_prefix_flight_debit",
+   "patch": "components/core/pto_prefix_flight_debit/pto_prefix_flight_debit.patch",
+   "repo": "vllm"
+  },
+  {
+   "name": "pto_prefix_net_ingress_admit",
+   "patch": "components/core/pto_prefix_net_ingress_admit/pto_prefix_net_ingress_admit.patch",
+   "repo": "vllm"
+  },
+  {
+   "name": "pto_ring_cross_direction_overlap",
+   "patch": "components/worker/pto_ring_cross_direction_overlap/pto_ring_cross_direction_overlap.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "pto_worker_step_submit_ring_pack_ext10",
+   "patch": "components/worker/pto_worker_step_submit_ring_pack_ext10/pto_worker_step_submit_ring_pack_ext10.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "ptp_sched_batch_pack_ring",
+   "patch": "components/core/ptp_sched_batch_pack_ring/ptp_sched_batch_pack_ring.patch",
+   "repo": "vllm"
+  },
+  {
+   "name": "ptp_sched_batch_pack_ring__polish1",
+   "patch": "components/core/ptp_sched_batch_pack_ring__polish1/ptp_sched_batch_pack_ring__polish1.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "recompute_pto_transfer_frontier",
+   "patch": "components/core/recompute_pto_transfer_frontier/recompute_pto_transfer_frontier.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "sched_prefill_finish_reserve",
+   "patch": "components/core/sched_prefill_finish_reserve/sched_prefill_finish_reserve.patch",
+   "repo": "vllm"
+  },
+  {
+   "name": "sched_prefix_fanout_tiebreak",
+   "patch": "components/core/sched_prefix_fanout_tiebreak/sched_prefix_fanout_tiebreak.patch",
+   "repo": "vllm"
+  },
+  {
+   "name": "scheduler_adaptive",
+   "patch": "components/core/scheduler_adaptive/scheduler_adaptive.patch",
+   "repo": "vllm"
+  },
+  {
+   "name": "sealed_ingress_deadline_order",
+   "patch": "components/worker/sealed_ingress_deadline_order/sealed_ingress_deadline_order.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "sealed_ingress_deadline_order__polish1",
+   "patch": "components/platform/sealed_ingress_deadline_order__polish1/sealed_ingress_deadline_order__polish1.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "sg_mla_rotary_consumer_layout",
+   "patch": "components/attention/sg_mla_rotary_consumer_layout/sg_mla_rotary_consumer_layout.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "spec_decode_draft_batch_compact",
+   "patch": "components/spec_decode/spec_decode_draft_batch_compact/spec_decode_draft_batch_compact.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "worker_prefill_contiguous_stage_fallback",
+   "patch": "components/worker/worker_prefill_contiguous_stage_fallback/worker_prefill_contiguous_stage_fallback.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "worker_prefill_dma_completion_scope",
+   "patch": "components/worker/worker_prefill_dma_completion_scope/worker_prefill_dma_completion_scope.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "worker_prefill_dma_host_phase_split",
+   "patch": "components/worker/worker_prefill_dma_host_phase_split/worker_prefill_dma_host_phase_split.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "worker_step_meta_ring_handoff_ext2",
+   "patch": "components/worker/worker_step_meta_ring_handoff_ext2/worker_step_meta_ring_handoff_ext2.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "pto_prefill_range_lease_trim",
+   "patch": "components/worker/pto_prefill_range_lease_trim/pto_prefill_range_lease_trim.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "pto_multirank_prefill_prepare_commit",
+   "patch": "components/worker/pto_multirank_prefill_prepare_commit/pto_multirank_prefill_prepare_commit.patch",
+   "repo": "vllm-ascend"
+  },
+  {
+   "name": "pto_param_bank_signature_admission",
+   "patch": "components/core/pto_param_bank_signature_admission/pto_param_bank_signature_admission.patch",
+   "repo": "vllm"
+  },
+  {
+   "name": "pto_prefill_param_extent_coloring",
+   "patch": "components/worker/pto_prefill_param_extent_coloring/pto_prefill_param_extent_coloring.patch",
+   "repo": "vllm-ascend"
+  }
+ ],
+ "note": "The tested reference configuration at 128K; per-component results live in each component's README.",
+ "protocol": "docs/measurement.md"
+}

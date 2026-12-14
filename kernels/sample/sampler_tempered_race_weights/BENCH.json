@@ -1,0 +1,10 @@
+{
+ "name": "sampler_tempered_race_weights",
+ "pto_us": 125.7,
+ "cann_baseline_us": 272.3,
+ "speedup_vs_cann": 2.1663,
+ "maxdiff": 5.042770112595463e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

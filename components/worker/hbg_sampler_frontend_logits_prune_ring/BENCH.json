@@ -1,0 +1,10 @@
+{
+ "name": "hbg_sampler_frontend_logits_prune_ring",
+ "pto_us": 384.1,
+ "cann_baseline_us": 896.1,
+ "speedup_vs_cann": 2.33,
+ "maxdiff": 2.980232238769531e-07,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:55",
+ "protocol": "docs/measurement.md"
+}

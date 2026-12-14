@@ -1,0 +1,10 @@
+{
+ "name": "hbg_scratch_arena_mla_swiglu_dual",
+ "pto_us": 43.8,
+ "cann_baseline_us": 61.2,
+ "speedup_vs_cann": 1.3973,
+ "maxdiff": 3.814697265625e-06,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

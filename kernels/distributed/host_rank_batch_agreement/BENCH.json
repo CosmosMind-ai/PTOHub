@@ -1,0 +1,10 @@
+{
+ "name": "host_rank_batch_agreement",
+ "pto_us": 76.6,
+ "cann_baseline_us": 80.5,
+ "speedup_vs_cann": 1.0509,
+ "maxdiff": 0.0078125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

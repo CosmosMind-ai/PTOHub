@@ -1,0 +1,10 @@
+{
+ "name": "hbg_kv_append_segment_fold",
+ "pto_us": 44.2,
+ "cann_baseline_us": 64.3,
+ "speedup_vs_cann": 1.4548,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

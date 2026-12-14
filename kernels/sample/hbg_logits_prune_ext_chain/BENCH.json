@@ -1,0 +1,10 @@
+{
+ "name": "hbg_logits_prune_ext_chain",
+ "pto_us": 365.4,
+ "cann_baseline_us": 730.6,
+ "speedup_vs_cann": 1.9995,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

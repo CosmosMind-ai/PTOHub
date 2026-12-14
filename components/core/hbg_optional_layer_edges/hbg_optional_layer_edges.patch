@@ -1,0 +1,21 @@
+diff --git a/vllm_ascend/core/recompute_scheduler.py b/vllm_ascend/core/recompute_scheduler.py
+--- a/vllm_ascend/core/recompute_scheduler.py
++++ b/vllm_ascend/core/recompute_scheduler.py
+@@ -178,9 +178,17 @@
+             num_blocks = num_computed_tokens // manager.block_size
+             if isinstance(group.kv_cache_spec, MambaSpec):
+                 num_blocks = min(num_blocks, len(group_blocks))
+             else:
+                 assert num_blocks <= len(group_blocks)
++            if type(group_blocks) is list:
++                try:
++                    prefix = group_blocks[:num_blocks]
++                except Exception:
++                    pass
++                else:
++                    truncated.append(prefix)
++                    continue
+             truncated.append(list(group_blocks[:num_blocks]))
+         return kv_cache_manager.create_kv_cache_blocks(tuple(truncated))
+ 
+     # delta for dyntra_lb: provide an overridable no-op hook for applying a cross-rank plan.

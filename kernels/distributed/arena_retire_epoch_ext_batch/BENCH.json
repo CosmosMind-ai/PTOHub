@@ -1,0 +1,10 @@
+{
+ "name": "arena_retire_epoch_ext_batch",
+ "pto_us": 38.6,
+ "cann_baseline_us": 59.2,
+ "speedup_vs_cann": 1.5337,
+ "maxdiff": 1.1920928955078125e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

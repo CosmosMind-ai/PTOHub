@@ -1,0 +1,10 @@
+{
+ "name": "decode_backlog_worker_steer",
+ "pto_us": 41.5,
+ "cann_baseline_us": 66.1,
+ "speedup_vs_cann": 1.5928,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

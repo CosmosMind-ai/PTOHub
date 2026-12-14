@@ -1,0 +1,173 @@
+diff --git a/vllm_ascend/core/pto_recompute_transfer_frontier.py b/vllm_ascend/core/pto_recompute_transfer_frontier.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/core/pto_recompute_transfer_frontier.py
+@@ -0,0 +1,132 @@
++"""Optional PTO recompute/transfer frontier implementation.
++
++The supplied scheduler call site is CPU-side request finalization, not
++a device-side victim-selection operation. It must retain its original
++abort semantics until a real device producer and consumer are identified.
++
++This module exposes the device cost-estimation stage independently.
++It does not claim that CPU scheduler finalization is accelerated.
++
++Device callers must provide persistent, padded tensors and prepare the
++kernel before capture. Allocator state and victim eligibility remain the
++responsibility of the production scheduler.
++"""
++
++from functools import lru_cache
++
++import torch
++
++
++CAPTURE_SIZES = (6, 12, 24, 48, 96, 192)
++INVALID_COST = 16777216.0
++
++_prepared = {}
++
++
++@lru_cache(maxsize=len(CAPTURE_SIZES))
++def _get_kernel(size):
++    import pypto
++
++    if size not in CAPTURE_SIZES:
++        raise ValueError(f"Unsupported capture size: {size}")
++
++    @pypto.frontend.jit(
++        runtime_options={"run_mode": pypto.RunMode.NPU}
++    )
++    def frontier(
++        computed: pypto.Tensor((1, size), pypto.DT_FP32),
++        retained: pypto.Tensor((1, size), pypto.DT_FP32),
++        replay_rate: pypto.Tensor((1, size), pypto.DT_FP32),
++        replay_setup: pypto.Tensor((1, size), pypto.DT_FP32),
++        ingress_kib: pypto.Tensor((1, size), pypto.DT_FP32),
++        ingress_rate: pypto.Tensor((1, size), pypto.DT_FP32),
++        ingress_runs: pypto.Tensor((1, size), pypto.DT_FP32),
++        run_setup: pypto.Tensor((1, size), pypto.DT_FP32),
++        release_recip: pypto.Tensor((1, size), pypto.DT_FP32),
++        eligible: pypto.Tensor((1, size), pypto.DT_FP32),
++        out_cost: pypto.Tensor((1, size), pypto.DT_FP32),
++        out_frontier: pypto.Tensor((1, 1), pypto.DT_FP32),
++    ):
++        pypto.set_vec_tile_shapes(1, size)
++        lost_tokens = pypto.sub(computed, retained)
++        recompute_us = pypto.add(
++            pypto.mul(lost_tokens, replay_rate),
++            replay_setup,
++        )
++        dma_us = pypto.add(
++            pypto.mul(ingress_kib, ingress_rate),
++            pypto.mul(ingress_runs, run_setup),
++        )
++        cost = pypto.mul(
++            pypto.add(recompute_us, dma_us),
++            release_recip,
++        )
++        invalid = pypto.mul(
++            pypto.sub(1.0, eligible),
++            INVALID_COST,
++        )
++        masked_cost = pypto.add(pypto.mul(cost, eligible), invalid)
++        out_cost[:] = masked_cost
++        score = pypto.sub(INVALID_COST, masked_cost)
++        out_frontier[:] = pypto.sub(
++            INVALID_COST, pypto.amax(score, dim=-1, keepdim=True)
++        )
++
++    return frontier
++
++
++def _signature(inputs, outputs):
++    tensors = tuple(inputs) + tuple(outputs)
++    if len(inputs) != 10 or len(outputs) != 2:
++        raise ValueError("Expected ten inputs and two outputs")
++    size = inputs[0].shape[-1]
++    if size not in CAPTURE_SIZES:
++        raise ValueError("Unsupported capture shape")
++    device = inputs[0].device
++    if device.type != "npu":
++        raise ValueError("PTO requires NPU tensors")
++    for index, tensor in enumerate(tensors):
++        expected = (1, 1) if index == 11 else (1, size)
++        if (
++            tensor.shape != expected
++            or tensor.dtype != torch.float32
++            or tensor.device != device
++            or not tensor.is_contiguous()
++        ):
++            raise ValueError("Incompatible frontier tensor")
++    return device, size
++
++
++def prepare_frontier(inputs, outputs, fallback):
++    """Eager-only warmup; never invoke this function during capture."""
++    try:
++        key = _signature(inputs, outputs)
++        kernel = _get_kernel(key[1])
++        kernel(*inputs, *outputs)
++        _prepared[key] = kernel
++        return True
++    except Exception:
++        fallback(*inputs, *outputs)
++        return False
++
++
++def run_frontier(inputs, outputs, fallback):
++    """Dispatch an eager-prepared kernel or the original device chain.
++
++    All inputs must be finite. Eligibility is binary, padded slots are
++    ineligible, and real normalized costs are below INVALID_COST.
++    An INVALID_COST frontier indicates that no victim is eligible.
++    The fallback must itself be capture-compatible when used in capture.
++    """
++    try:
++        key = _signature(inputs, outputs)
++        kernel = _prepared.get(key)
++        if kernel is not None:
++            return kernel(*inputs, *outputs)
++    except Exception:
++        pass
++    return fallback(*inputs, *outputs)
++
++
++def finish_recomputed_request(original, request, status):
++    """Preserve CPU request finalization without launching device work.
++
++    The verified call site has already selected its victim. Running the
++    frontier here cannot affect that decision. In particular, retrying
++    finalization after an exception could duplicate allocator mutations.
++    Keep exactly one invocation of the original operation.
++    """
++    return original(request.request_id, status)
+diff --git a/vllm_ascend/core/recompute_scheduler.py b/vllm_ascend/core/recompute_scheduler.py
+--- a/vllm_ascend/core/recompute_scheduler.py
++++ b/vllm_ascend/core/recompute_scheduler.py
+@@ -227,17 +227,22 @@
+         request: Request,
+         recomputed_reqs: list[RecomputeReqInfo],
+     ) -> None:
+         """Finish a fallback-recomputed request through the normal abort path."""
++        from vllm_ascend.core.pto_recompute_transfer_frontier import (
++            finish_recomputed_request,
++        )
++
+         recomputed_reqs.append(
+             RecomputeReqInfo(
+                 request.request_id,
+                 request.output_token_ids,
+                 request.client_index,
+             )
+         )
+-        finished_reqs = self.finish_requests(
+-            request.request_id,
++        finished_reqs = finish_recomputed_request(
++            self.finish_requests,
++            request,
+             RequestStatus.FINISHED_ABORTED,
+         )
+         assert [(r.request_id, r.client_index) for r in finished_reqs] == [(request.request_id, request.client_index)]
+ 
+     def schedule(self, throttle_prefills: bool = False) -> RecomputeSchedulerOutput:

@@ -1,0 +1,23 @@
+diff --git a/vllm_ascend/worker/v2/attn_utils.py b/vllm_ascend/worker/v2/attn_utils.py
+--- a/vllm_ascend/worker/v2/attn_utils.py
++++ b/vllm_ascend/worker/v2/attn_utils.py
+@@ -541,7 +541,11 @@ def _allocate_sparse_c8_indexer_tensors(
+     if dsa_k_scale_tensor_size <= 0:
+         raise ValueError(f"Invalid dsa_k_scale_tensor_size: {dsa_k_scale_tensor_size}")
+ 
+-    scale_dtype_size = torch.empty((), dtype=scale_dtype).element_size()
++    try:
++        scale_dtype_size = scale_dtype.itemsize
++    except (AttributeError, RuntimeError, TypeError):
++        scale_dtype_size = torch.empty((), dtype=scale_dtype).element_size()
++    assert dsa_k_scale_tensor_size % scale_dtype_size == 0
+ 
+     # Ensure the scale view starts at an address aligned for scale_dtype.
+     scale_offset = _align_up(dsa_k_tensor_size, scale_dtype_size)
+@@ -559,6 +563,5 @@ def _allocate_sparse_c8_indexer_tensors(
+     assert dsa_k_tensor.is_contiguous()
+     assert dsa_k_scale_tensor.is_contiguous()
+     assert dsa_k_scale_tensor.data_ptr() % scale_dtype_size == 0
+-    assert dsa_k_scale_tensor.numel() % scale_dtype_size == 0
+ 
+     return dsa_k_tensor, dsa_k_scale_tensor

@@ -1,0 +1,10 @@
+{
+ "name": "ingress_stage_written_extent",
+ "pto_us": 39.6,
+ "cann_baseline_us": 201.0,
+ "speedup_vs_cann": 5.08,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:58",
+ "protocol": "docs/measurement.md"
+}

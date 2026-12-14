@@ -1,0 +1,10 @@
+{
+ "name": "hbg_logits_egress_ring",
+ "pto_us": 50.3,
+ "cann_baseline_us": 75.5,
+ "speedup_vs_cann": 1.501,
+ "maxdiff": 0.00048828125,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,10 @@
+{
+ "name": "hbg_attention_head_contract",
+ "pto_us": 2344.3,
+ "cann_baseline_us": 2800.3,
+ "speedup_vs_cann": 1.1945,
+ "maxdiff": 0.015625,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

@@ -1,0 +1,10 @@
+{
+ "name": "hbg_layer_param_fence_prebatch_mla_ext",
+ "pto_us": 377.5,
+ "cann_baseline_us": 498.8,
+ "speedup_vs_cann": 1.32,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": "2026-12-15 01:05:57",
+ "protocol": "docs/measurement.md"
+}

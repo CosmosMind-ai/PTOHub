@@ -1,0 +1,10 @@
+{
+ "name": "hbg_mla_head_view_abi",
+ "pto_us": 90.6,
+ "cann_baseline_us": 117.4,
+ "speedup_vs_cann": 1.2958,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

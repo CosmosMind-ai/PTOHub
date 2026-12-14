@@ -1,0 +1,131 @@
+diff --git a/vllm_ascend/models/deepseek_v41/model.py b/vllm_ascend/models/deepseek_v41/model.py
+--- a/vllm_ascend/models/deepseek_v41/model.py
++++ b/vllm_ascend/models/deepseek_v41/model.py
+@@ -647,8 +647,11 @@
+         finally:
+             config.compress_ratios = original_ratios
+         from vllm_ascend.ops.rope_dsv4 import ComplexExpRotaryEmbedding
++        from vllm_ascend.models.deepseek_v41.pto_rotary_phase_fanout import (
++            enable_pto_phase,
++        )
+ 
+         # V4.1 applies YaRN only to layers carrying long-context compressed KV.
+         # Pure SWA layers use the unscaled base RoPE even though the allocated
+         # lookup table still spans the configured maximum context length.
+         self.rotary_emb = ComplexExpRotaryEmbedding(
+@@ -664,8 +667,9 @@
+             beta_slow=config.rope_parameters["beta_slow"],
+             original_seq_len=(max_position_embeddings if role.has_long_context else 0),
+             rope_groups=["default"],
+         )
++        enable_pto_phase(self.rotary_emb)
+         block_size = vllm_config.cache_config.block_size
+         if block_size <= 0 or block_size % 2:
+             raise ValueError("V4.1 logical block_size must be a positive multiple of two")
+         owned = []
+diff --git a/vllm_ascend/models/deepseek_v41/pto_rotary_phase_fanout.py b/vllm_ascend/models/deepseek_v41/pto_rotary_phase_fanout.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_rotary_phase_fanout.py
+@@ -0,0 +1,101 @@
++"""Optional PTO lowering for a live FP32 RoPE phase multiply.
++
++Set VLLM_ASCEND_PTO_ROPE_PHASE=1 before constructing the model. A lookup-only
++forward remains native: its cos/sin tables are not inputs to the phase kernel.
++"""
++
++import os
++from functools import wraps
++
++import torch
++from torch.utils._python_dispatch import TorchDispatchMode
++
++try:
++    import pypto
++except Exception:
++    pypto = None
++
++
++_BUCKETS = frozenset((6, 12, 24, 48, 96, 192))
++_PAIRS = 32
++_WARMED = {}
++
++
++def _make_kernel(tokens):
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def phase_once(
++        position: pypto.Tensor((tokens, 1), pypto.DT_FP32),
++        frequency_rows: pypto.Tensor((tokens, 32), pypto.DT_FP32),
++        phase: pypto.Tensor((tokens, 32), pypto.DT_FP32),
++    ):
++        pypto.set_vec_tile_shapes(1, 32)
++        phase[:] = frequency_rows * position
++
++    return phase_once
++
++
++def _phase(position, frequency):
++    if (
++        type(position) is not torch.Tensor
++        or type(frequency) is not torch.Tensor
++        or position.device.type != "npu"
++        or frequency.device != position.device
++        or position.dtype != torch.float32
++        or frequency.dtype != torch.float32
++        or position.ndim != 2 or position.shape[1] != 1
++        or not position.is_contiguous()
++        or position.is_neg() or frequency.is_neg()
++        or position.requires_grad or frequency.requires_grad
++        or position.device.index != torch.npu.current_device()
++    ):
++        return None
++
++    tokens = position.shape[0]
++    if tokens not in _BUCKETS:
++        return None
++    if frequency.shape not in ((_PAIRS,), (1, _PAIRS), (tokens, _PAIRS)):
++        return None
++
++    key = (position.device.index, tokens)
++    kernel = _WARMED.get(key)
++    if kernel is None:
++        if torch.npu.is_current_stream_capturing():
++            return None
++        kernel = _make_kernel(tokens)
++
++    rows = frequency.expand(tokens, _PAIRS).contiguous()
++    phase = torch.empty((tokens, _PAIRS), device=position.device, dtype=position.dtype)
++    kernel(position, rows, phase)
++    _WARMED[key] = kernel
++    return phase
++
++
++class _PhaseDispatch(TorchDispatchMode):
++    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
++        if (
++            func is torch.ops.aten.mul.Tensor
++            and len(args) == 2
++            and not kwargs
++        ):
++            try:
++                phase = _phase(*args)
++            except Exception:
++                phase = None
++            if phase is not None:
++                return phase
++        return func(*args, **(kwargs or {}))
++
++
++def enable_pto_phase(embedding):
++    if pypto is None or os.getenv("VLLM_ASCEND_PTO_ROPE_PHASE") != "1":
++        return
++    original = embedding.forward
++
++    @wraps(original)
++    def forward(*args, **kwargs):
++        if torch.is_grad_enabled() or torch.compiler.is_compiling():
++            return original(*args, **kwargs)
++        with _PhaseDispatch():
++            return original(*args, **kwargs)
++
++    embedding.forward = forward

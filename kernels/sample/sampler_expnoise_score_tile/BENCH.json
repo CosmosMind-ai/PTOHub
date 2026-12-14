@@ -1,0 +1,10 @@
+{
+ "name": "sampler_expnoise_score_tile",
+ "pto_us": 361.5,
+ "cann_baseline_us": 460.1,
+ "speedup_vs_cann": 1.2728,
+ "maxdiff": 4.2471333472349215e-07,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

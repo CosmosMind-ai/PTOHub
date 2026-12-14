@@ -1,0 +1,152 @@
+diff --git a/vllm_ascend/models/deepseek_v41/pto_mla_rotary_consumer_layout.py b/vllm_ascend/models/deepseek_v41/pto_mla_rotary_consumer_layout.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_mla_rotary_consumer_layout.py
+@@ -0,0 +1,132 @@
++"""PTO interleaved query RoPE for the DeepSeek V4.1 indexer."""
++
++import torch
++
++from .pto_hbg_rotary_operand_lifetime import (
++    inplace_partial_rotary_mul as _baseline_rotary,
++)
++
++try:
++    import pypto
++except Exception:
++    pypto = None
++
++
++_BUCKETS = (6, 12, 24, 48, 96, 192)
++_HEADS = 64
++_ROPE_DIM = 64
++_HALF = _ROPE_DIM // 2
++_WARMED_KERNELS = {}
++
++
++def _build_kernel(tokens, width):
++    rows = tokens * _HEADS
++
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def rotary_out(
++        query: pypto.Tensor((rows, width), pypto.DT_BF16),
++        cosine: pypto.Tensor((tokens, _ROPE_DIM), pypto.DT_BF16),
++        sine: pypto.Tensor((tokens, _ROPE_DIM), pypto.DT_BF16),
++        output: pypto.Tensor((rows, _ROPE_DIM), pypto.DT_BF16),
++    ):
++        for token in pypto.loop(0, tokens, 1, name="rotary_tokens", idx_name="token"):
++            head_row = token * _HEADS
++            pypto.set_vec_tile_shapes(16, 64)
++            rope = pypto.cast(
++                pypto.view(query, [_HEADS, _ROPE_DIM], [head_row, width - _ROPE_DIM]),
++                pypto.DT_FP32,
++            )
++            cos_row = pypto.cast(
++                pypto.view(cosine, [1, _ROPE_DIM], [token, 0]), pypto.DT_FP32
++            )
++            sin_row = pypto.cast(
++                pypto.view(sine, [1, _ROPE_DIM], [token, 0]), pypto.DT_FP32
++            )
++            pypto.set_vec_tile_shapes(16, _HALF, 2)
++            rope = pypto.transpose(pypto.reshape(rope, [_HEADS, _HALF, 2]), 1, 2)
++            cos_row = pypto.transpose(pypto.reshape(cos_row, [1, _HALF, 2]), 1, 2)
++            sin_row = pypto.transpose(pypto.reshape(sin_row, [1, _HALF, 2]), 1, 2)
++
++            pypto.set_vec_tile_shapes(16, 2, _HALF)
++            even = pypto.view(rope, [_HEADS, 1, _HALF], [0, 0, 0])
++            odd = pypto.view(rope, [_HEADS, 1, _HALF], [0, 1, 0])
++            cos_even = pypto.view(cos_row, [1, 1, _HALF], [0, 0, 0])
++            cos_odd = pypto.view(cos_row, [1, 1, _HALF], [0, 1, 0])
++            sin_even = pypto.view(sin_row, [1, 1, _HALF], [0, 0, 0])
++            sin_odd = pypto.view(sin_row, [1, 1, _HALF], [0, 1, 0])
++            out_even = pypto.sub(
++                pypto.mul(even, cos_even), pypto.mul(odd, sin_even)
++            )
++            out_odd = pypto.add(
++                pypto.mul(odd, cos_odd), pypto.mul(even, sin_odd)
++            )
++            paired = pypto.cast(pypto.concat([out_even, out_odd], 1), pypto.DT_BF16)
++            pypto.set_vec_tile_shapes(16, 2, _HALF)
++            interleaved = pypto.transpose(paired, 1, 2)
++            pypto.set_vec_tile_shapes(16, 64)
++            result = pypto.reshape(interleaved, [_HEADS, _ROPE_DIM])
++            pypto.assemble(result, [head_row, 0], output)
++
++    return rotary_out
++
++
++def _try_rotary(query, cosine, sine, rotary_mode, partial_slice):
++    if pypto is None or rotary_mode != "interleave":
++        return False
++    if (
++        query.ndim != 4
++        or query.shape[1:3] != (1, _HEADS)
++        or not query.is_contiguous()
++        or query.device.type != "npu"
++        or query.dtype != torch.bfloat16
++    ):
++        return False
++    tokens, _, _, width = query.shape
++    if tokens not in _BUCKETS or width < _ROPE_DIM or width % _HALF:
++        return False
++    if tuple(partial_slice) != (width - _ROPE_DIM, width):
++        return False
++    phase_shapes = ((tokens, _ROPE_DIM), (tokens, 1, 1, _ROPE_DIM))
++    for phase in (cosine, sine):
++        if (
++            phase.shape not in phase_shapes
++            or phase.device != query.device
++            or phase.dtype != query.dtype
++            or not phase.is_contiguous()
++        ):
++            return False
++    if torch.npu.current_device() != query.device.index:
++        return False
++
++    capturing = torch.npu.is_current_stream_capturing()
++    cache_key = (query.device.index, tokens, width)
++    kernel = _WARMED_KERNELS.get(cache_key)
++    if kernel is None:
++        if capturing:
++            return False
++        kernel = _build_kernel(tokens, width)
++
++    flat_query = query.view(tokens * _HEADS, width)
++    output = query.new_empty((tokens * _HEADS, _ROPE_DIM))
++    kernel(
++        flat_query,
++        cosine.view(tokens, _ROPE_DIM),
++        sine.view(tokens, _ROPE_DIM),
++        output,
++    )
++    flat_query[:, width - _ROPE_DIM :].copy_(output)
++    if not capturing:
++        _WARMED_KERNELS.setdefault(cache_key, kernel)
++    return True
++
++
++def inplace_partial_rotary_mul(query, cos, sin, *, rotary_mode, partial_slice):
++    """Use only eagerly warmed specializations during graph capture."""
++    try:
++        if _try_rotary(query, cos, sin, rotary_mode, partial_slice):
++            return
++    except Exception:
++        pass
++    return _baseline_rotary(
++        query, cos, sin, rotary_mode=rotary_mode, partial_slice=partial_slice
++    )
+diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/deepseek_v41/indexer.py
+--- a/vllm_ascend/models/deepseek_v41/indexer.py
++++ b/vllm_ascend/models/deepseek_v41/indexer.py
+@@ -131,8 +131,10 @@ class DeepseekV41Indexer(nn.Module):
+         candidates,
+     ):
+         """Score index K, optionally filter blocks, then return position TopK."""
++        from .pto_mla_rotary_consumer_layout import inplace_partial_rotary_mul
++
+         query = self._output(self.wq_b, qr).unflatten(-1, (self.n_heads, self.width))
+-        torch.ops._C_ascend.inplace_partial_rotary_mul(
++        inplace_partial_rotary_mul(
+             query.unsqueeze(1),
+             cos,
+             sin,

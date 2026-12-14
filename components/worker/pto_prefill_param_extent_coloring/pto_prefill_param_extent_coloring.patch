@@ -1,0 +1,30 @@
+diff --git a/vllm_ascend/worker/model_runner_v1.py b/vllm_ascend/worker/model_runner_v1.py
+--- a/vllm_ascend/worker/model_runner_v1.py
++++ b/vllm_ascend/worker/model_runner_v1.py
+@@ -2142,7 +2142,25 @@ class NPUModelRunner(GPUModelRunner):
+ 
+         num_scheduled_tokens = scheduler_output.total_num_scheduled_tokens
+         with record_function_or_nullcontext("prepare input"):
+-            with self.synchronize_input_prep():
++            with ExitStack() as input_prep_stack:
++                trace_stack = None
++                try:
++                    sync_entry_label = (
++                        "prepare input: synchronization entry"
++                        if num_scheduled_tokens
++                        else "prepare input: synchronization entry (no tokens)"
++                    )
++                    sync_entry_trace = record_function_or_nullcontext(sync_entry_label)
++                    if type(sync_entry_trace) is not nullcontext:
++                        trace_stack = ExitStack()
++                        trace_stack.enter_context(sync_entry_trace)
++                except Exception:
++                    pass
++                if trace_stack is None:
++                    input_prep_stack.enter_context(self.synchronize_input_prep())
++                else:
++                    with trace_stack:
++                        input_prep_stack.enter_context(self.synchronize_input_prep())
+                 # Fix up prev_req_id_to_index for requests that were discarded
+                 # in the previous sample_tokens step. If a request has
+                 # prev_num_draft_len > 0 but is missing from

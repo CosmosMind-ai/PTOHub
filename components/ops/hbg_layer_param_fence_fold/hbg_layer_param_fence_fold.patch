@@ -1,0 +1,47 @@
+diff --git a/vllm_ascend/core/deepseek_v41.py b/vllm_ascend/core/deepseek_v41.py
+--- a/vllm_ascend/core/deepseek_v41.py
++++ b/vllm_ascend/core/deepseek_v41.py
+@@ -134,6 +134,21 @@
+         raise ValueError(f"Invalid Aurora DSpark cache resource name: {name}") from exc
+ 
+ 
++def _ordered_swa_resources(specs):
++    """Build the dense SWA layer table without sorting or reparsing names."""
++    resources = [None] * 40
++    for name, spec in specs.items():
++        if not isinstance(spec, DeepseekV41SWASpec):
++            continue
++        layer = _layer_number(name)
++        if not 0 <= layer < len(resources) or resources[layer] is not None:
++            raise ValueError("SWA resources do not have unique dense layer IDs")
++        resources[layer] = name
++    if None in resources:
++        raise ValueError("SWA layer table is incomplete")
++    return resources
++
++
+ def plan_cache_slots(specs):
+     """Place source KV/index tuples, state and SWA in four shared layer slots.
+ 
+@@ -148,14 +163,19 @@
+     full = sorted((n for n, s in specs.items() if isinstance(s, DeepseekV41FullSpec)), key=_layer_number)
+     state = sorted((n for n, s in specs.items() if isinstance(s, DeepseekV41CompressorStateSpec)), key=_layer_number)
+-    swa = sorted((n for n, s in specs.items() if isinstance(s, DeepseekV41SWASpec)), key=_layer_number)
++    swa_is_dense = True
++    try:
++        swa = _ordered_swa_resources(specs)
++    except ValueError:
++        swa_is_dense = False
++        swa = sorted((n for n, s in specs.items() if isinstance(s, DeepseekV41SWASpec)), key=_layer_number)
+     draft = sorted((n for n, s in specs.items() if isinstance(s, DeepseekV41DraftSWASpec)), key=_draft_layer_number)
+     if draft and list(map(_draft_layer_number, draft)) != [0, 1, 2]:
+         raise ValueError("Aurora DSpark requires exactly three ordered draft layers: mtp.0, mtp.1, mtp.2")
+     if list(map(_layer_number, full)) != [2, 8, 14, 20]:
+         raise ValueError("V4.1 requires KV source layers 2, 8, 14, 20")
+     if list(map(_layer_number, state)) != [2, 8, 14]:
+         raise ValueError("V4.1 requires state source layers 2, 8, 14")
+-    if list(map(_layer_number, swa)) != list(range(40)):
++    if not swa_is_dense and list(map(_layer_number, swa)) != list(range(40)):
+         raise ValueError("V4.1 requires exactly 40 ordered SWA resources")
+ 
+     slots = []

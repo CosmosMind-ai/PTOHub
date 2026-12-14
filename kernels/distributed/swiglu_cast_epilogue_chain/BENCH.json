@@ -1,0 +1,10 @@
+{
+ "name": "swiglu_cast_epilogue_chain",
+ "pto_us": 44.2,
+ "cann_baseline_us": 49.6,
+ "speedup_vs_cann": 1.1222,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

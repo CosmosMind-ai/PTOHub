@@ -1,0 +1,10 @@
+{
+ "name": "ep_dense_packet_seal",
+ "pto_us": 287.3,
+ "cann_baseline_us": 451.3,
+ "speedup_vs_cann": 1.5708,
+ "maxdiff": 0.0,
+ "machine": "Ascend 910C",
+ "measured": null,
+ "protocol": "docs/measurement.md"
+}

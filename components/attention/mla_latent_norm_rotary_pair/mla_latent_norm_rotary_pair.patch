@@ -1,0 +1,145 @@
+diff --git a/vllm_ascend/models/deepseek_v41/pto_mla_latent_norm_rotary_pair.py b/vllm_ascend/models/deepseek_v41/pto_mla_latent_norm_rotary_pair.py
+new file mode 100644
+--- /dev/null
++++ b/vllm_ascend/models/deepseek_v41/pto_mla_latent_norm_rotary_pair.py
+@@ -0,0 +1,118 @@
++"""PTO dispatch for the long-KV projection boundary, not indexer K.
++
++The indexer call site exposes post-normalization index K and interleaved
++partial RoPE. It does not expose the projection, gamma, or half-split RoPE
++contract of this kernel. That call site stays on CANN and measures baseline.
++"""
++
++import torch
++
++try:
++    import pypto
++except Exception:
++    pypto = None
++
++
++_BUCKETS = (6, 12, 24, 48, 96, 192)
++_KV = 512
++_ROPE = 64
++_HALF = 32
++_PROJ = _KV + _ROPE
++_MID = _KV + _HALF
++_EPS = 1e-6
++_KERNELS = {}
++
++
++def _build(tokens):
++    @pypto.frontend.jit(runtime_options={"run_mode": pypto.RunMode.NPU})
++    def kernel(
++        proj: pypto.Tensor((tokens, _PROJ), pypto.DT_BF16),
++        gamma: pypto.Tensor((_KV,), pypto.DT_BF16),
++        cos: pypto.Tensor((tokens, _ROPE), pypto.DT_BF16),
++        sin: pypto.Tensor((tokens, _ROPE), pypto.DT_BF16),
++        latent_out: pypto.Tensor((tokens, _KV), pypto.DT_BF16),
++        rotary_out: pypto.Tensor((tokens, _ROPE), pypto.DT_BF16),
++    ):
++        pypto.set_vec_tile_shapes(1, _KV)
++        latent_out[:] = pypto.rms_norm(proj[:, 0:_KV], gamma, epsilon=_EPS)
++
++        pypto.set_vec_tile_shapes(1, _HALF)
++        lower = pypto.cast(proj[:, _KV:_MID], pypto.DT_FP32)
++        upper = pypto.cast(proj[:, _MID:_PROJ], pypto.DT_FP32)
++        cos_half = pypto.cast(cos[:, 0:_HALF], pypto.DT_FP32)
++        sin_half = pypto.cast(sin[:, 0:_HALF], pypto.DT_FP32)
++        rotated_lower = pypto.sub(pypto.mul(lower, cos_half), pypto.mul(upper, sin_half))
++        rotated_upper = pypto.add(pypto.mul(upper, cos_half), pypto.mul(lower, sin_half))
++        rotary_out[:, 0:_HALF] = pypto.cast(rotated_lower, pypto.DT_BF16)
++        rotary_out[:, _HALF:_ROPE] = pypto.cast(rotated_upper, pypto.DT_BF16)
++
++    return kernel
++
++
++def _launch(proj, gamma, cos, sin, latent_out, rotary_out):
++    if pypto is None or not isinstance(proj, torch.Tensor) or proj.ndim != 2:
++        return False
++    tokens = proj.shape[0]
++    device = proj.device
++    if tokens not in _BUCKETS or device.type != "npu":
++        return False
++    tensors = (proj, gamma, cos, sin, latent_out, rotary_out)
++    shapes = (
++        (tokens, _PROJ),
++        (_KV,),
++        (tokens, _ROPE),
++        (tokens, _ROPE),
++        (tokens, _KV),
++        (tokens, _ROPE),
++    )
++    if any(
++        not isinstance(tensor, torch.Tensor)
++        or tensor.shape != shape
++        or tensor.device != device
++        or tensor.dtype != torch.bfloat16
++        or not tensor.is_contiguous()
++        for tensor, shape in zip(tensors, shapes)
++    ):
++        return False
++    if torch.npu.current_device() != device.index:
++        return False
++
++    key = (device.index, tokens)
++    kernel = _KERNELS.get(key)
++    if kernel is None:
++        if torch.npu.is_current_stream_capturing():
++            return False
++        kernel = _build(tokens)
++        kernel(*tensors)
++        _KERNELS[key] = kernel
++    else:
++        kernel(*tensors)
++    return True
++
++
++def latent_norm_rotary_pair(
++    proj, gamma, cos, sin, latent_out, rotary_out, *,
++    epsilon, rotary_mode, duplicated_tables, fallback,
++):
++    """Write into caller-owned, non-aliasing buffers, stable across replay.
++
++    The caller must establish the RoPE table convention without device reads.
++    Call eagerly for each bucket before capture. The fallback takes the same
++    six tensor arguments and must overwrite both outputs.
++    """
++    try:
++        if (
++            epsilon == _EPS
++            and rotary_mode == "half_split"
++            and duplicated_tables is True
++            and _launch(proj, gamma, cos, sin, latent_out, rotary_out)
++        ):
++            return
++    except Exception:
++        pass
++    return fallback(proj, gamma, cos, sin, latent_out, rotary_out)
++
++
++def indexer_interleaved_rotary_(key, cos, sin, *, rotary_mode, partial_slice):
++    """Preserve the indexer's in-place interleaved CANN operation."""
++    return torch.ops._C_ascend.inplace_partial_rotary_mul(
++        key, cos, sin, rotary_mode=rotary_mode, partial_slice=partial_slice
++    )
+diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/deepseek_v41/indexer.py
+--- a/vllm_ascend/models/deepseek_v41/indexer.py
++++ b/vllm_ascend/models/deepseek_v41/indexer.py
+@@ -93,13 +93,15 @@
+     def update_keys(self, latent, slots, cos, sin):
+         """Publish source-owned index K before latent is RoPE'd as long KV."""
+         if not self.owns_k or latent.shape[0] == 0:
+             return
++        from .pto_mla_latent_norm_rotary_pair import indexer_interleaved_rotary_
++
+         key = self.k_norm(self.wk(latent)).view(-1, 1, self.width)
+-        torch.ops._C_ascend.inplace_partial_rotary_mul(
++        indexer_interleaved_rotary_(
+             key.unsqueeze(1),
+             cos,
+             sin,
+             rotary_mode="interleave",
+             partial_slice=[self.width - self.rope_width, self.width],
+         )
+         key = key.squeeze(1)
