@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-green?style=flat&labelColor=555555" alt="License"/></a>
-  <img src="https://img.shields.io/badge/Components-292-brightgreen?style=flat&labelColor=555555" alt="Components"/>
+  <img src="https://img.shields.io/badge/Components-260-brightgreen?style=flat&labelColor=555555" alt="Components"/>
   <img src="https://img.shields.io/badge/Python-%E2%89%A53.9-blue?style=flat&labelColor=555555" alt="Python"/>
 </p>
 
@@ -40,19 +40,19 @@ The advantages over general-purpose operator paths:
 - **Observable**: IR traces, chip-level and in-core swimlanes, and replay are all textual, so the effect of every optimization decision can be attributed precisely
 - **Composable**: kernels are self-contained Python modules that can be swapped, stacked, and extended per call site
 
-PTOHub turns this into a ready-to-use component library: **214 PTO kernel components**, each correctness-validated and carrying a speedup measured against the production operator sequence at identical input shapes, with the raw measurement output shipped alongside. Every component is produced by **MetaRSI**, our autonomous recursive self-improvement framework, evolving on a real accelerator deployment stack.
+PTOHub turns this into a ready-to-use component library: **182 PTO kernel components**, each correctness-validated and carrying a speedup measured against the production operator sequence at identical input shapes, with the raw measurement output shipped alongside. Every component is produced by **MetaRSI**, our autonomous recursive self-improvement framework, evolving on a real accelerator deployment stack.
 
 ## Component map by inference layer
 
 | Layer | PTO kernels | Content |
 |---|---:|---|
-| `attention/` | 93 | MLA, Lightning Indexer, rotary embedding, engram short-conv paths |
-| `ops/` | 60 | glue scratch arenas, KV append, layer-parameter management, general ops and quantization |
-| `sample/` | 40 | sampling tail chains: penalty, top-k/top-p gating, logits processing |
-| `distributed/` | 18 | EP / multi-card coordination and collective paths |
+| `attention/` | 73 | MLA, Lightning Indexer, rotary embedding, engram short-conv paths |
+| `ops/` | 53 | glue scratch arenas, KV append, layer-parameter management, general ops and quantization |
+| `sample/` | 37 | sampling tail chains: penalty, top-k/top-p gating, logits processing |
+| `distributed/` | 16 | EP / multi-card coordination and collective paths |
 | `spec_decode/` | 2 | speculative draft/verify pipeline |
 | `worker/` | 1 | model-runner input preparation |
-| subtotal | **214** | |
+| subtotal | **182** | |
 
 A companion set of **serving patch components** (`components/`, 78) collects PTO-unrelated serving-layer improvements (scheduler, worker, KV memory; 30 with measured 128K long-context end-to-end results); their per-layer distribution is in `components/INDEX.json`.
 
@@ -63,7 +63,7 @@ Self-contained kernel component examples; numbers are measured speedups against 
 | Component | Layer | Mechanism | Measured |
 |---|---|---|---|
 | [engram_shortconv_residual](kernels/attention/engram_shortconv_residual) | attention | engram short-conv residual path over a three-tap history layout (vs the real conv2d chain) | x10.73 |
-| [hbg_mla_scale_view_contract](kernels/attention/hbg_mla_scale_view_contract) | attention | scale view contract for per-row dynamic MLA quantization | x7.59 |
+| [engine_sampler_frontend_ring_pack](kernels/sample/engine_sampler_frontend_ring_pack) | sample | ring packing in the sampler frontend | x6.13 |
 | [engram_history_two_span](kernels/attention/engram_history_two_span) | attention | two-span history join for the fixed-phase engram short conv (vs ATen convolution) | x7.57 |
 | [hbg_kv_append_meta_step](kernels/ops/hbg_kv_append_meta_step) | ops | PTO takeover of the three-call decode kv_append chain | x6.54 |
 | [hbg_engram_window_parity](kernels/attention/hbg_engram_window_parity) | attention | transposed FIR reuse across even/odd engram window graphs | x6.15 |

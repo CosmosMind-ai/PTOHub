@@ -1438,17 +1438,6 @@
    "machine": "Ascend 910C"
   },
   {
-   "name": "engram_shortconv_state_emit",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/engram_shortconv_state_emit",
-   "pto_us": 75.6,
-   "cann_baseline_us": 294.5,
-   "speedup_vs_cann": 3.8955,
-   "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
    "name": "engram_shortconv_state_emit_ext",
    "subsystem": "attention",
    "route": "cap",
@@ -1790,17 +1779,6 @@
    "machine": "Ascend 910C"
   },
   {
-   "name": "hbg_layer_static_field_alias",
-   "subsystem": "ops",
-   "route": "cap",
-   "path": "kernels/ops/hbg_layer_static_field_alias",
-   "pto_us": 63.1,
-   "cann_baseline_us": 75.3,
-   "speedup_vs_cann": 1.1933,
-   "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
    "name": "hbg_logits_egress_ring",
    "subsystem": "sample",
    "route": "cap",
@@ -1864,17 +1842,6 @@
    "cann_baseline_us": 1106.6,
    "speedup_vs_cann": 1.1876,
    "maxdiff": 0.0078125,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "hbg_mla_scale_view_contract",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/hbg_mla_scale_view_contract",
-   "pto_us": 14.1,
-   "cann_baseline_us": 107.0,
-   "speedup_vs_cann": 7.59,
-   "maxdiff": 0.007874015718698502,
    "machine": "Ascend 910C"
   },
   {
@@ -2131,17 +2098,6 @@
    "machine": "Ascend 910C"
   },
   {
-   "name": "indexer_query_static_quant_pack",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/indexer_query_static_quant_pack",
-   "pto_us": 6.7,
-   "cann_baseline_us": 22.6,
-   "speedup_vs_cann": 3.3731,
-   "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
    "name": "layer_scale_sideband_stream",
    "subsystem": "ops",
    "route": "cap",
@@ -2161,39 +2117,6 @@
    "cann_baseline_us": 484.9,
    "speedup_vs_cann": 1.4897,
    "maxdiff": 3.814697265625e-06,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "mixed_precision_edge_contract",
-   "subsystem": "ops",
-   "route": "cap",
-   "path": "kernels/ops/mixed_precision_edge_contract",
-   "pto_us": 355.2,
-   "cann_baseline_us": 427.3,
-   "speedup_vs_cann": 1.203,
-   "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "mla_empty_split_pair_fold",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_empty_split_pair_fold",
-   "pto_us": 330.5,
-   "cann_baseline_us": 600.7,
-   "speedup_vs_cann": 1.8175,
-   "maxdiff": 0.0078125,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "mla_fixed_split_merge_writeback",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_fixed_split_merge_writeback",
-   "pto_us": 99.0,
-   "cann_baseline_us": 113.2,
-   "speedup_vs_cann": 1.1434,
-   "maxdiff": 0.00390625,
    "machine": "Ascend 910C"
   },
   {
@@ -2274,17 +2197,6 @@
    "machine": "Ascend 910C"
   },
   {
-   "name": "mla_lse_empty_split_bypass",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_lse_empty_split_bypass",
-   "pto_us": 63.2,
-   "cann_baseline_us": 136.5,
-   "speedup_vs_cann": 2.1598,
-   "maxdiff": 0.0009960159659385681,
-   "machine": "Ascend 910C"
-  },
-  {
    "name": "mla_lse_merge_empty_tail",
    "subsystem": "attention",
    "route": "cap",
@@ -2318,17 +2230,6 @@
    "machine": "Ascend 910C"
   },
   {
-   "name": "mla_merge_zero_partition_fold",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_merge_zero_partition_fold",
-   "pto_us": 208.4,
-   "cann_baseline_us": 300.0,
-   "speedup_vs_cann": 1.4395,
-   "maxdiff": 0.0014534883666783571,
-   "machine": "Ascend 910C"
-  },
-  {
    "name": "mla_norm_rope_kvstore_seg",
    "subsystem": "attention",
    "route": "cap",
@@ -2347,39 +2248,6 @@
    "pto_us": 103.2,
    "cann_baseline_us": 139.3,
    "speedup_vs_cann": 1.3498,
-   "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "mla_output_layout_projection_ingress",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_output_layout_projection_ingress",
-   "pto_us": 12.5,
-   "cann_baseline_us": 17.8,
-   "speedup_vs_cann": 1.424,
-   "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "mla_postfold_pairwise_projection_pack",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_postfold_pairwise_projection_pack",
-   "pto_us": 27.4,
-   "cann_baseline_us": 44.5,
-   "speedup_vs_cann": 1.6241,
-   "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "mla_postfold_projection_layout",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_postfold_projection_layout",
-   "pto_us": 15.7,
-   "cann_baseline_us": 49.6,
-   "speedup_vs_cann": 3.1592,
    "maxdiff": 0.0,
    "machine": "Ascend 910C"
   },
@@ -2417,17 +2285,6 @@
    "machine": "Ascend 910C"
   },
   {
-   "name": "mla_split_epilogue_join",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_split_epilogue_join",
-   "pto_us": 436.3,
-   "cann_baseline_us": 721.6,
-   "speedup_vs_cann": 1.6539,
-   "maxdiff": 0.00390625,
-   "machine": "Ascend 910C"
-  },
-  {
    "name": "mla_split_merge_projection_feed",
    "subsystem": "attention",
    "route": "cap",
@@ -2436,61 +2293,6 @@
    "cann_baseline_us": 84.4,
    "speedup_vs_cann": 1.4354,
    "maxdiff": 0.000668449210934341,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "mla_splitfold_projection_bridge",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_splitfold_projection_bridge",
-   "pto_us": 59.9,
-   "cann_baseline_us": 70.5,
-   "speedup_vs_cann": 1.177,
-   "maxdiff": 0.003597122384235263,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "mla_splitkv_dense_fold_handoff",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_splitkv_dense_fold_handoff",
-   "pto_us": 166.4,
-   "cann_baseline_us": 351.9,
-   "speedup_vs_cann": 2.1148,
-   "maxdiff": 0.0078125,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "mla_splitkv_empty_neutral_merge",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_splitkv_empty_neutral_merge",
-   "pto_us": 112.4,
-   "cann_baseline_us": 158.0,
-   "speedup_vs_cann": 1.4057,
-   "maxdiff": 0.0019920319318771362,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "mla_splitkv_empty_plane_exact",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_splitkv_empty_plane_exact",
-   "pto_us": 50.2,
-   "cann_baseline_us": 94.5,
-   "speedup_vs_cann": 1.8825,
-   "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "mla_splitkv_fixed_split_direct_merge",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_splitkv_fixed_split_direct_merge",
-   "pto_us": 84.9,
-   "cann_baseline_us": 122.4,
-   "speedup_vs_cann": 1.4417,
-   "maxdiff": 0.00390625,
    "machine": "Ascend 910C"
   },
   {
@@ -2637,17 +2439,6 @@
    "machine": "Ascend 910C"
   },
   {
-   "name": "mla_splitkv_strided_stats_ingest",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/mla_splitkv_strided_stats_ingest",
-   "pto_us": 68.3,
-   "cann_baseline_us": 111.0,
-   "speedup_vs_cann": 1.6252,
-   "maxdiff": 1.9341524283907014e-07,
-   "machine": "Ascend 910C"
-  },
-  {
    "name": "mla_value_output_bridge",
    "subsystem": "attention",
    "route": "cap",
@@ -2758,17 +2549,6 @@
    "machine": "Ascend 910C"
   },
   {
-   "name": "prompt_logprob_dense_normalizer",
-   "subsystem": "sample",
-   "route": "cap",
-   "path": "kernels/sample/prompt_logprob_dense_normalizer",
-   "pto_us": 200.8,
-   "cann_baseline_us": 219.5,
-   "speedup_vs_cann": 1.0931,
-   "maxdiff": 2.2133241373012424e-07,
-   "machine": "Ascend 910C"
-  },
-  {
    "name": "pto_cancel_credit_refund",
    "subsystem": "ops",
    "route": "cap",
@@ -2776,39 +2556,6 @@
    "pto_us": 44.3,
    "cann_baseline_us": 46.7,
    "speedup_vs_cann": 1.0542,
-   "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "pto_mla_split_empty_tail",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/pto_mla_split_empty_tail",
-   "pto_us": 76.4,
-   "cann_baseline_us": 95.9,
-   "speedup_vs_cann": 1.2552,
-   "maxdiff": 0.0009689922444522381,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "pto_mla_splitkv_tile_local_identity",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/pto_mla_splitkv_tile_local_identity",
-   "pto_us": 93.0,
-   "cann_baseline_us": 172.9,
-   "speedup_vs_cann": 1.86,
-   "maxdiff": 0.007194244768470526,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "pto_prefill_embed_double_stage",
-   "subsystem": "ops",
-   "route": "cap",
-   "path": "kernels/ops/pto_prefill_embed_double_stage",
-   "pto_us": 30.4,
-   "cann_baseline_us": 36.7,
-   "speedup_vs_cann": 1.2072,
    "maxdiff": 0.0,
    "machine": "Ascend 910C"
   },
@@ -2832,17 +2579,6 @@
    "cann_baseline_us": 142.9,
    "speedup_vs_cann": 2.841,
    "maxdiff": 0.0078125,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "residual_pingpong_bind",
-   "subsystem": "ops",
-   "route": "cap",
-   "path": "kernels/ops/residual_pingpong_bind",
-   "pto_us": 581.3,
-   "cann_baseline_us": 753.5,
-   "speedup_vs_cann": 1.2962,
-   "maxdiff": 0.0,
    "machine": "Ascend 910C"
   },
   {
@@ -2920,17 +2656,6 @@
    "cann_baseline_us": 263.4,
    "speedup_vs_cann": 1.3529,
    "maxdiff": 1.9073486328125e-06,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "sampler_mixed_temperature_prelude",
-   "subsystem": "sample",
-   "route": "cap",
-   "path": "kernels/sample/sampler_mixed_temperature_prelude",
-   "pto_us": 67.1,
-   "cann_baseline_us": 99.9,
-   "speedup_vs_cann": 1.4888,
-   "maxdiff": 0.0,
    "machine": "Ascend 910C"
   },
   {
@@ -3044,17 +2769,6 @@
    "machine": "Ascend 910C"
   },
   {
-   "name": "sampler_uniform_policy_bypass",
-   "subsystem": "sample",
-   "route": "cap",
-   "path": "kernels/sample/sampler_uniform_policy_bypass",
-   "pto_us": 1628.3,
-   "cann_baseline_us": 1766.8,
-   "speedup_vs_cann": 1.0851,
-   "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
    "name": "sampling_mode_batch_cohort",
    "subsystem": "ops",
    "route": "cap",
@@ -3063,17 +2777,6 @@
    "cann_baseline_us": 632.0,
    "speedup_vs_cann": 2.501,
    "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "sg_mla_lse_neutral_tail",
-   "subsystem": "attention",
-   "route": "cap",
-   "path": "kernels/attention/sg_mla_lse_neutral_tail",
-   "pto_us": 168.6,
-   "cann_baseline_us": 208.2,
-   "speedup_vs_cann": 1.23,
-   "maxdiff": 0.0009765625,
    "machine": "Ascend 910C"
   },
   {
@@ -3099,17 +2802,6 @@
    "machine": "Ascend 910C"
   },
   {
-   "name": "spec_proposer_active_cohort",
-   "subsystem": "ops",
-   "route": "cap",
-   "path": "kernels/ops/spec_proposer_active_cohort",
-   "pto_us": 43.0,
-   "cann_baseline_us": 54.3,
-   "speedup_vs_cann": 1.2628,
-   "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
    "name": "spec_rejection_mass",
    "subsystem": "ops",
    "route": "cap",
@@ -3121,17 +2813,6 @@
    "machine": "Ascend 910C"
   },
   {
-   "name": "splitkv_dense_fold_projection_sink",
-   "subsystem": "ops",
-   "route": "cap",
-   "path": "kernels/ops/splitkv_dense_fold_projection_sink",
-   "pto_us": 67.0,
-   "cann_baseline_us": 81.0,
-   "speedup_vs_cann": 1.209,
-   "maxdiff": 0.0002934272342827171,
-   "machine": "Ascend 910C"
-  },
-  {
    "name": "splitkv_empty_lane_dense_fold",
    "subsystem": "ops",
    "route": "cap",
@@ -3140,39 +2821,6 @@
    "cann_baseline_us": 101.5,
    "speedup_vs_cann": 1.1154,
    "maxdiff": 0.0022935778833925724,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "splitkv_empty_partition_epilogue",
-   "subsystem": "distributed",
-   "route": "cap",
-   "path": "kernels/distributed/splitkv_empty_partition_epilogue",
-   "pto_us": 70.8,
-   "cann_baseline_us": 143.3,
-   "speedup_vs_cann": 2.024,
-   "maxdiff": 1.9816609153622267e-07,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "splitkv_empty_split_identity",
-   "subsystem": "ops",
-   "route": "cap",
-   "path": "kernels/ops/splitkv_empty_split_identity",
-   "pto_us": 174.8,
-   "cann_baseline_us": 262.1,
-   "speedup_vs_cann": 1.4994,
-   "maxdiff": 0.0,
-   "machine": "Ascend 910C"
-  },
-  {
-   "name": "splitkv_epilogue_output_handoff",
-   "subsystem": "distributed",
-   "route": "cap",
-   "path": "kernels/distributed/splitkv_epilogue_output_handoff",
-   "pto_us": 17.2,
-   "cann_baseline_us": 22.3,
-   "speedup_vs_cann": 1.2965,
-   "maxdiff": 0.0,
    "machine": "Ascend 910C"
   },
   {
