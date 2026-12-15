@@ -68,3 +68,22 @@ def test_stack_manifest_members_resolve():
     by_name = {c.name: c for c in scan()}
     missing = [m["name"] for m in man["members"] if m["name"] not in by_name]
     assert not missing, f"stack members missing from library: {missing}"
+
+
+def test_readme_numbers_match_index():
+    """README/stack/CHANGELOG headline numbers must equal INDEX.json (single source of truth)."""
+    idx = json.load(open(INDEX))
+    n_k = len(idx["kernels"])
+    n_c = len(idx["components"])
+    n_e2e = sum(1 for c in idx["components"] if c.get("e2e_evidence"))
+    cn = open(os.path.join(HUB, "README.md")).read()
+    en = open(os.path.join(HUB, "README_EN.md")).read()
+    assert f"Components-{n_k + n_c}-" in cn, "badge count mismatch (README.md)"
+    assert f"Components-{n_k + n_c}-" in en, "badge count mismatch (README_EN.md)"
+    assert f"{n_k} 件 PTO 内核组件" in cn or f"**{n_k}" in cn
+    assert f"{n_k} PTO kernel components" in en
+    assert f"{n_c} 件" in cn and f"{n_c})" in en
+    assert f"{n_e2e} 件" in cn and f"{n_e2e} with measured" in en
+    man = json.load(open(os.path.join(HUB, "stacks", "reference-128k", "MANIFEST.json")))
+    stack_readme = open(os.path.join(HUB, "stacks", "reference-128k", "README.md")).read()
+    assert f"{len(man['members'])}-component" in stack_readme, "stack member count drift"

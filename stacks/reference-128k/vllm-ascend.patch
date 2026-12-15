@@ -1,5 +1,6 @@
 diff --git a/tests/ut/compilation/test_decode_capture_sizes.py b/tests/ut/compilation/test_decode_capture_sizes.py
 new file mode 100644
+index 000000000..bbd54b0e9
 --- /dev/null
 +++ b/tests/ut/compilation/test_decode_capture_sizes.py
 @@ -0,0 +1,35 @@
@@ -38,11 +39,11 @@ new file mode 100644
 +
 +    monkeypatch.setattr(decode_capture_sizes, "select_decode_capture_sizes", unavailable)
 +    assert _compute_decode_cudagraph_batch_sizes(decode_config) == [192, 6, 12, 12]
-
 diff --git a/vllm_ascend/attention/mla_v1.py b/vllm_ascend/attention/mla_v1.py
+index a68e5f820..0d1ba23a7 100644
 --- a/vllm_ascend/attention/mla_v1.py
 +++ b/vllm_ascend/attention/mla_v1.py
-@@ -986,12 +986,11 @@
+@@ -986,12 +986,11 @@ class AscendMLAImpl(MLAAttentionImpl):
          merges partial outputs into batch-major layout, so it only needs this
          small layout adapter instead of replacing the projection itself.
          """
@@ -58,9 +59,9 @@ diff --git a/vllm_ascend/attention/mla_v1.py b/vllm_ascend/attention/mla_v1.py
  
      # Return `ql_nope`, `q_pe`
      def _q_proj_and_k_up_proj(self, x):
-
 diff --git a/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py b/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py
 new file mode 100644
+index 000000000..2e7abdc4c
 --- /dev/null
 +++ b/vllm_ascend/attention/pto_hbg_head_major_projection_bind.py
 @@ -0,0 +1,75 @@
@@ -139,11 +140,11 @@ new file mode 100644
 +    if result is not None:
 +        return result
 +    return projected.transpose(0, 1).reshape(-1, output_width)
-
 diff --git a/vllm_ascend/compilation/compiler_interface.py b/vllm_ascend/compilation/compiler_interface.py
+index f9c1ba3ba..3bb8b717d 100644
 --- a/vllm_ascend/compilation/compiler_interface.py
 +++ b/vllm_ascend/compilation/compiler_interface.py
-@@ -72,9 +72,19 @@
+@@ -72,9 +72,19 @@ def _compute_decode_cudagraph_batch_sizes(vllm_config: VllmConfig) -> list[int]:
      num_spec_tokens = vllm_config.speculative_config.num_speculative_tokens if vllm_config.speculative_config else 0
      uniform_decode_query_len = num_spec_tokens + 1
      max_num_tokens = vllm_config.scheduler_config.max_num_seqs * uniform_decode_query_len
@@ -164,9 +165,9 @@ diff --git a/vllm_ascend/compilation/compiler_interface.py b/vllm_ascend/compila
          if max_num_tokens >= x >= uniform_decode_query_len
      ]
  
-
 diff --git a/vllm_ascend/compilation/decode_capture_sizes.py b/vllm_ascend/compilation/decode_capture_sizes.py
 new file mode 100644
+index 000000000..c5683a787
 --- /dev/null
 +++ b/vllm_ascend/compilation/decode_capture_sizes.py
 @@ -0,0 +1,13 @@
@@ -183,11 +184,11 @@ new file mode 100644
 +        for size in capture_sizes
 +        if max_num_tokens >= size >= uniform_decode_query_len
 +    )
-
 diff --git a/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py b/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py
+index a91d08426..7efab5394 100644
 --- a/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py
 +++ b/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py
-@@ -53,13 +53,12 @@
+@@ -53,13 +53,12 @@ def extra_stream_scope_check(match: Match) -> bool:
      return True
  
  
@@ -203,11 +204,11 @@ diff --git a/vllm_ascend/compilation/passes/utils/npugraph_ex_utils_check.py b/v
      if pattern_key in _register_patterns:
          return
  
-
 diff --git a/vllm_ascend/core/dyntra_lb_scheduler.py b/vllm_ascend/core/dyntra_lb_scheduler.py
+index e957c9d94..51715a17d 100644
 --- a/vllm_ascend/core/dyntra_lb_scheduler.py
 +++ b/vllm_ascend/core/dyntra_lb_scheduler.py
-@@ -291,12 +291,19 @@
+@@ -291,12 +291,19 @@ class DyntraLBPolicyMixin(_SchedulerBase):
  
      @staticmethod
      def _scheduler_output_supports(field_name: str) -> bool:
@@ -230,9 +231,9 @@ diff --git a/vllm_ascend/core/dyntra_lb_scheduler.py b/vllm_ascend/core/dyntra_l
  
          # vLLM v0.26 tracks async work with num_in_flight_tokens. Only apply
          # this fallback to requests paused by DyntraLB: regular preemption in
-
 diff --git a/vllm_ascend/core/pto_recompute_transfer_frontier.py b/vllm_ascend/core/pto_recompute_transfer_frontier.py
 new file mode 100644
+index 000000000..76bb34233
 --- /dev/null
 +++ b/vllm_ascend/core/pto_recompute_transfer_frontier.py
 @@ -0,0 +1,152 @@
@@ -388,11 +389,11 @@ new file mode 100644
 +
 +def finish_recomputed_request(original, request, status):
 +    """Preserve CPU request finalization without launching device work.
-
 diff --git a/vllm_ascend/core/recompute_scheduler.py b/vllm_ascend/core/recompute_scheduler.py
+index 5981a1b8f..7c6fd68f1 100644
 --- a/vllm_ascend/core/recompute_scheduler.py
 +++ b/vllm_ascend/core/recompute_scheduler.py
-@@ -225,6 +225,10 @@
+@@ -225,6 +225,10 @@ class RecomputeScheduler(Scheduler):
          recomputed_reqs: list[RecomputeReqInfo],
      ) -> None:
          """Finish a fallback-recomputed request through the normal abort path."""
@@ -403,7 +404,7 @@ diff --git a/vllm_ascend/core/recompute_scheduler.py b/vllm_ascend/core/recomput
          recomputed_reqs.append(
              RecomputeReqInfo(
                  request.request_id,
-@@ -232,8 +236,9 @@
+@@ -232,8 +236,9 @@ class RecomputeScheduler(Scheduler):
                  request.client_index,
              )
          )
@@ -415,11 +416,11 @@ diff --git a/vllm_ascend/core/recompute_scheduler.py b/vllm_ascend/core/recomput
              RequestStatus.FINISHED_ABORTED,
          )
          assert [(r.request_id, r.client_index) for r in finished_reqs] == [(request.request_id, request.client_index)]
-
 diff --git a/vllm_ascend/core/scheduler_profiling_chunk.py b/vllm_ascend/core/scheduler_profiling_chunk.py
+index d9cdbd64c..97b2826fa 100644
 --- a/vllm_ascend/core/scheduler_profiling_chunk.py
 +++ b/vllm_ascend/core/scheduler_profiling_chunk.py
-@@ -367,8 +367,12 @@
+@@ -367,8 +367,12 @@ class ProfilingChunkScheduler(Scheduler):
                              key=lambda r: (r.priority, r.arrival_time),
                          )
                          self.running.remove(preempted_req)
@@ -434,11 +435,11 @@ diff --git a/vllm_ascend/core/scheduler_profiling_chunk.py b/vllm_ascend/core/sc
                              scheduled_running_reqs.remove(preempted_req)
                              token_budget += num_scheduled_tokens.pop(preempted_req_id)
                              req_to_new_blocks.pop(preempted_req_id)
-
 diff --git a/vllm_ascend/device/device_op.py b/vllm_ascend/device/device_op.py
+index a40cb5143..b4157b474 100644
 --- a/vllm_ascend/device/device_op.py
 +++ b/vllm_ascend/device/device_op.py
-@@ -680,6 +680,12 @@
+@@ -680,6 +680,12 @@ class BaseDeviceAdaptor:
      def chunk_scaled_dot_kkt_fwd(
          num_core, bh_step, task_num, k, beta, g_cumsum, A, cu_seqlens, chunk_indices, T, B, H, Hg, K, BT, BK
      ):
@@ -451,7 +452,7 @@ diff --git a/vllm_ascend/device/device_op.py b/vllm_ascend/device/device_op.py
          chunk_scaled_dot_kkt_fwd_kernel[(num_core,)](
              k=k,
              beta=beta,
-@@ -1263,15 +1269,18 @@
+@@ -1263,15 +1269,18 @@ class A5DeviceAdaptor(BaseDeviceAdaptor):
      def get_dsa_decode_cu_seqlens_ori_kv(
          decode_ratio_to_sas_metadata, cache_key, seq_lens, num_decodes, zero_i32, fallback_cu_seqlens
      ):
@@ -477,56 +478,19 @@ diff --git a/vllm_ascend/device/device_op.py b/vllm_ascend/device/device_op.py
          if decode_ratio_to_sas_metadata is not None:
              decode_ratio_to_sas_metadata[cache_key] = cu_seqlens
          return cu_seqlens
-
 diff --git a/vllm_ascend/device_allocator/sleep_mem_optimized.py b/vllm_ascend/device_allocator/sleep_mem_optimized.py
+index 598701cff..39e26eaaf 100644
 --- a/vllm_ascend/device_allocator/sleep_mem_optimized.py
 +++ b/vllm_ascend/device_allocator/sleep_mem_optimized.py
-@@ -31,6 +31,36 @@
+@@ -30,7 +30,6 @@ from vllm.utils.mem_constants import GiB_bytes
+ 
  from vllm_ascend.compilation import acl_graph
  
- 
-+def _moe_epilogue_glue_overlap_enabled() -> bool:
-+    return True
-+
-+
-+def try_moe_epilogue_glue_overlap(model_runner: Any) -> bool:
-+    """Best-effort hook: hand the MoE epilogue glue chain (scale+cast+residual
-+    + non-expert rms_norm/swiglu) to a single cross-layer overlap launch.
-+
-+    Serving-layer only: we do not touch device kernels. If the model runner
-+    does not expose the overlap entry point (older builds, non-MoE models),
-+    we silently return False so the caller falls back to the original
-+    per-segment launch path. Never raises on the hot path.
-+    """
-+    if not _moe_epilogue_glue_overlap_enabled():
-+        return False
-+    try:
-+        runner = model_runner
-+        if runner is None:
-+            return False
-+        hook = getattr(runner, "moe_epilogue_glue_overlap", None)
-+        if hook is None:
-+            return False
-+        # Single scheduling point for the whole glue chain; the runner decides
-+        # whether the captured shape (T=6..96, expert=384, top6) matches.
-+        return bool(hook())
-+    except Exception as exc:  # noqa: BLE001 - hot path, must fall back
-+        logger.debug("moe epilogue glue overlap skipped: %s", exc)
-+        return False
-+
-+
+-
  class SleepWakeupManager:
      def __init__(self, vllm_config: VllmConfig, worker: Any, model_runner_getter: Callable[[], Any]):
          self.acl_graph = AclGraphSleepWakeupManager(vllm_config, model_runner_getter)
-@@ -60,6 +90,7 @@
-     def wakeup(self, tags: list[str] | None = None) -> None:
-         self.hccl.wakeup()
-         model_runner = self._model_runner_getter()
-+        try_moe_epilogue_glue_overlap(model_runner)
-         if model_runner.use_aclgraph:
-             self.acl_graph.wakeup(tags)
- 
-@@ -73,8 +104,16 @@
+@@ -73,8 +72,16 @@ class AclGraphSleepWakeupManager:
      def clear_attention_workspaces(params) -> None:
          if params is None:
              return
@@ -545,7 +509,7 @@ diff --git a/vllm_ascend/device_allocator/sleep_mem_optimized.py b/vllm_ascend/d
  
      @classmethod
      def clear_all_attention_workspaces(cls) -> None:
-@@ -90,6 +129,16 @@
+@@ -90,6 +97,16 @@ class AclGraphSleepWakeupManager:
              attr_dict = getattr(params, graph_field.name, None)
              if not isinstance(attr_dict, MutableMapping):
                  continue
@@ -562,11 +526,11 @@ diff --git a/vllm_ascend/device_allocator/sleep_mem_optimized.py b/vllm_ascend/d
              for num_tokens, value in attr_dict.items():
                  if isinstance(value, list):
                      attr_dict[num_tokens] = []
-
 diff --git a/vllm_ascend/models/deepseek_v41/compressor.py b/vllm_ascend/models/deepseek_v41/compressor.py
+index 66465bd7c..de633e666 100644
 --- a/vllm_ascend/models/deepseek_v41/compressor.py
 +++ b/vllm_ascend/models/deepseek_v41/compressor.py
-@@ -10,6 +10,7 @@
+@@ -10,6 +10,7 @@ from torch import nn
  
  from vllm_ascend.attention.dsa_v41 import DeepseekV41CacheLayer
  from vllm_ascend.core.deepseek_v41 import STATE_RING_ROWS, DeepseekV41CompressorStateSpec
@@ -574,7 +538,7 @@ diff --git a/vllm_ascend/models/deepseek_v41/compressor.py b/vllm_ascend/models/
  
  
  def _read(config: Any, name: str) -> Any:
-@@ -54,7 +55,9 @@
+@@ -54,7 +55,9 @@ class DeepseekV41RMSNorm(nn.Module):
          self.eps = eps
  
      def forward(self, x):
@@ -585,7 +549,7 @@ diff --git a/vllm_ascend/models/deepseek_v41/compressor.py b/vllm_ascend/models/
  
  
  class DeepseekV41Compressor(nn.Module):
-@@ -105,6 +108,7 @@
+@@ -105,6 +108,7 @@ class DeepseekV41Compressor(nn.Module):
  
      def pool_projected(self, kv, scores, metadata):
          from vllm_ascend.ops.triton.compressor.compressor_triton import compressor_from_projected
@@ -593,7 +557,7 @@ diff --git a/vllm_ascend/models/deepseek_v41/compressor.py b/vllm_ascend/models/
  
          if not hasattr(self, "_ring_pooled") or not hasattr(self, "_ring_num_cores"):
              raise RuntimeError("Ring compressor must be initialized before graph capture")
-@@ -119,7 +123,7 @@
+@@ -119,7 +123,7 @@ class DeepseekV41Compressor(nn.Module):
              max_query_len=metadata.max_query_len,
              num_cores=self._ring_num_cores,
          )
@@ -602,11 +566,11 @@ diff --git a/vllm_ascend/models/deepseek_v41/compressor.py b/vllm_ascend/models/
  
      def forward(self, x):
          """Project an uncompressed source; ratio-2 uses ``pool_projected``."""
-
 diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/deepseek_v41/indexer.py
+index 88597b74d..d6ed56cf1 100644
 --- a/vllm_ascend/models/deepseek_v41/indexer.py
 +++ b/vllm_ascend/models/deepseek_v41/indexer.py
-@@ -94,8 +94,10 @@
+@@ -94,8 +94,10 @@ class DeepseekV41Indexer(nn.Module):
          """Publish source-owned index K before latent is RoPE'd as long KV."""
          if not self.owns_k or latent.shape[0] == 0:
              return
@@ -618,7 +582,7 @@ diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/dee
              key.unsqueeze(1),
              cos,
              sin,
-@@ -131,8 +133,10 @@
+@@ -131,8 +133,10 @@ class DeepseekV41Indexer(nn.Module):
          candidates,
      ):
          """Score index K, optionally filter blocks, then return position TopK."""
@@ -630,7 +594,7 @@ diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/dee
              query.unsqueeze(1),
              cos,
              sin,
-@@ -202,7 +206,11 @@
+@@ -202,7 +206,11 @@ class DeepseekV41Indexer(nn.Module):
                  candidates = torch.full(candidate_shape, -1, dtype=torch.int32, device=query.device)
              return selected, candidates
  
@@ -643,9 +607,9 @@ diff --git a/vllm_ascend/models/deepseek_v41/indexer.py b/vllm_ascend/models/dee
          weights = weights.to(torch.float16)
          key, key_scale = source_cache
          key_scale = key_scale.squeeze(-1)  # Preserve the Hybrid cache page stride.
-
 diff --git a/vllm_ascend/models/deepseek_v41/pto_graph_input_dma_fence.py b/vllm_ascend/models/deepseek_v41/pto_graph_input_dma_fence.py
 new file mode 100644
+index 000000000..50ddfb542
 --- /dev/null
 +++ b/vllm_ascend/models/deepseek_v41/pto_graph_input_dma_fence.py
 @@ -0,0 +1,100 @@
@@ -749,9 +713,9 @@ new file mode 100644
 +        if prepared is not None:
 +            return prepared
 +    return norm(pooled)
-
 diff --git a/vllm_ascend/models/deepseek_v41/pto_hbg_attention_branch_join.py b/vllm_ascend/models/deepseek_v41/pto_hbg_attention_branch_join.py
 new file mode 100644
+index 000000000..a3ff72532
 --- /dev/null
 +++ b/vllm_ascend/models/deepseek_v41/pto_hbg_attention_branch_join.py
 @@ -0,0 +1,94 @@
@@ -849,9 +813,9 @@ new file mode 100644
 +    if result is not None:
 +        return result
 +    return torch_npu.npu_rms_norm(source, weight, epsilon=epsilon)[0]
-
 diff --git a/vllm_ascend/models/deepseek_v41/pto_hbg_rotary_operand_lifetime.py b/vllm_ascend/models/deepseek_v41/pto_hbg_rotary_operand_lifetime.py
 new file mode 100644
+index 000000000..c8477e7a0
 --- /dev/null
 +++ b/vllm_ascend/models/deepseek_v41/pto_hbg_rotary_operand_lifetime.py
 @@ -0,0 +1,102 @@
@@ -957,9 +921,9 @@ new file mode 100644
 +        rotary_mode=rotary_mode,
 +        partial_slice=partial_slice,
 +    )
-
 diff --git a/vllm_ascend/models/deepseek_v41/pto_indexer_query_rowcodec.py b/vllm_ascend/models/deepseek_v41/pto_indexer_query_rowcodec.py
 new file mode 100644
+index 000000000..73d6f2c3b
 --- /dev/null
 +++ b/vllm_ascend/models/deepseek_v41/pto_indexer_query_rowcodec.py
 @@ -0,0 +1,108 @@
@@ -1071,9 +1035,9 @@ new file mode 100644
 +    if result is not None:
 +        return result
 +    return fallback(query)
-
 diff --git a/vllm_ascend/models/deepseek_v41/pto_indexer_rotary.py b/vllm_ascend/models/deepseek_v41/pto_indexer_rotary.py
 new file mode 100644
+index 000000000..ba1b8c0a5
 --- /dev/null
 +++ b/vllm_ascend/models/deepseek_v41/pto_indexer_rotary.py
 @@ -0,0 +1,108 @@
@@ -1185,9 +1149,9 @@ new file mode 100644
 +    if not capturing:
 +        _WARMED[signature] = entry
 +    return True
-
 diff --git a/vllm_ascend/models/deepseek_v41/pto_mla_rotary_consumer_layout.py b/vllm_ascend/models/deepseek_v41/pto_mla_rotary_consumer_layout.py
 new file mode 100644
+index 000000000..4e82ef7eb
 --- /dev/null
 +++ b/vllm_ascend/models/deepseek_v41/pto_mla_rotary_consumer_layout.py
 @@ -0,0 +1,132 @@
@@ -1323,9 +1287,9 @@ new file mode 100644
 +    return _baseline_rotary(
 +        query, cos, sin, rotary_mode=rotary_mode, partial_slice=partial_slice
 +    )
-
 diff --git a/vllm_ascend/models/deepseek_v41/pto_prefill_admission_credit.py b/vllm_ascend/models/deepseek_v41/pto_prefill_admission_credit.py
 new file mode 100644
+index 000000000..dcc4ffc27
 --- /dev/null
 +++ b/vllm_ascend/models/deepseek_v41/pto_prefill_admission_credit.py
 @@ -0,0 +1,154 @@
@@ -1483,9 +1447,9 @@ new file mode 100644
 +
 +
 +__all__ = ["admit_credit_chunk", "N", "NB", "TOL"]
-
 diff --git a/vllm_ascend/models/deepseek_v41/pto_prefill_contiguous_stage_fallback.py b/vllm_ascend/models/deepseek_v41/pto_prefill_contiguous_stage_fallback.py
 new file mode 100644
+index 000000000..e76c72192
 --- /dev/null
 +++ b/vllm_ascend/models/deepseek_v41/pto_prefill_contiguous_stage_fallback.py
 @@ -0,0 +1,214 @@
@@ -1703,9 +1667,9 @@ new file mode 100644
 +    raise SystemExit(
 +        "capture not applicable: pure-prefill contiguous host staging runs in "
 +        "eager input-prep; the device replay target is the original H2D path."
-
 diff --git a/vllm_ascend/models/deepseek_v41/pto_prefix_shared_fill_owner.py b/vllm_ascend/models/deepseek_v41/pto_prefix_shared_fill_owner.py
 new file mode 100644
+index 000000000..850072e16
 --- /dev/null
 +++ b/vllm_ascend/models/deepseek_v41/pto_prefix_shared_fill_owner.py
 @@ -0,0 +1,77 @@
@@ -1786,11 +1750,11 @@ new file mode 100644
 +    if output is not None:
 +        return output
 +    return torch_npu.npu_rms_norm(input_tensor, weight, epsilon=eps)[0]
-
 diff --git a/vllm_ascend/profiling_config.py b/vllm_ascend/profiling_config.py
+index e7bef51c4..49c8d011a 100644
 --- a/vllm_ascend/profiling_config.py
 +++ b/vllm_ascend/profiling_config.py
-@@ -212,6 +212,13 @@
+@@ -212,6 +212,13 @@ SERVICE_PROFILING_SYMBOLS_YAML = f"""
    min_version: "0.9.1"
    domain: SpecDecode
    name: NPUModelRunner._calc_spec_decode_metadata
@@ -1804,11 +1768,11 @@ diff --git a/vllm_ascend/profiling_config.py b/vllm_ascend/profiling_config.py
  - symbol: vllm_ascend.worker.model_runner_v1:NPUModelRunner._build_attn_state
    min_version: "0.9.1"
    domain: SpecDecode
-
 diff --git a/vllm_ascend/worker/model_runner_v1.py b/vllm_ascend/worker/model_runner_v1.py
+index ca4d8fa43..6bec95f3d 100644
 --- a/vllm_ascend/worker/model_runner_v1.py
 +++ b/vllm_ascend/worker/model_runner_v1.py
-@@ -2085,6 +2085,8 @@
+@@ -2085,6 +2085,8 @@ class NPUModelRunner(GPUModelRunner):
          scheduler_output: "SchedulerOutput",
          intermediate_tensors: IntermediateTensors | None = None,
      ) -> ModelRunnerOutput | IntermediateTensors | None:
@@ -1817,7 +1781,7 @@ diff --git a/vllm_ascend/worker/model_runner_v1.py b/vllm_ascend/worker/model_ru
          if vllm_version_is("0.27.1"):
              if self.vllm_config.model_config.enable_return_routed_experts and self.routed_experts_initialized:
                  self.routed_experts_capturer.clear_buffer()
-@@ -2128,10 +2130,17 @@
+@@ -2128,10 +2130,17 @@ class NPUModelRunner(GPUModelRunner):
          # scheduler_output in the worker, so no copy is needed. 
          pp_group = get_pp_group()
          if pp_group.world_size > 1 and not pp_group.is_last_rank:
@@ -1839,7 +1803,7 @@ diff --git a/vllm_ascend/worker/model_runner_v1.py b/vllm_ascend/worker/model_ru
  
          if has_kv_transfer_group():
              kv_connector_metadata = scheduler_output.kv_connector_metadata
-@@ -2142,7 +2151,25 @@
+@@ -2142,7 +2151,25 @@ class NPUModelRunner(GPUModelRunner):
  
          num_scheduled_tokens = scheduler_output.total_num_scheduled_tokens
          with record_function_or_nullcontext("prepare input"):
@@ -1866,7 +1830,7 @@ diff --git a/vllm_ascend/worker/model_runner_v1.py b/vllm_ascend/worker/model_ru
                  # Fix up prev_req_id_to_index for requests that were discarded
                  # in the previous sample_tokens step. If a request has
                  # prev_num_draft_len > 0 but is missing from
-@@ -2163,9 +2190,26 @@
+@@ -2163,9 +2190,26 @@ class NPUModelRunner(GPUModelRunner):
                              req_state.prev_num_draft_len = 0
  
                  # Update persistent batch states.
@@ -1896,9 +1860,9 @@ diff --git a/vllm_ascend/worker/model_runner_v1.py b/vllm_ascend/worker/model_ru
  
                  if has_ec_transfer() and not get_ec_transfer().is_consumer:
                      self._start_dump_data(scheduled_tokens = scheduler_output.num_scheduled_tokens)
-
 diff --git a/vllm_ascend/worker/step_meta_handoff.py b/vllm_ascend/worker/step_meta_handoff.py
 new file mode 100644
+index 000000000..b77ef2a24
 --- /dev/null
 +++ b/vllm_ascend/worker/step_meta_handoff.py
 @@ -0,0 +1,61 @@
@@ -1963,11 +1927,11 @@ new file mode 100644
 +        return original_execute(*args, **kwargs)
 +
 +    worker.execute_model = execute_model
-
 diff --git a/vllm_ascend/worker/v2/attn_utils.py b/vllm_ascend/worker/v2/attn_utils.py
+index 46a95d805..72250e8bc 100644
 --- a/vllm_ascend/worker/v2/attn_utils.py
 +++ b/vllm_ascend/worker/v2/attn_utils.py
-@@ -541,7 +541,11 @@
+@@ -541,7 +541,11 @@ def _allocate_sparse_c8_indexer_tensors(
      if dsa_k_scale_tensor_size <= 0:
          raise ValueError(f"Invalid dsa_k_scale_tensor_size: {dsa_k_scale_tensor_size}")
  
@@ -1980,7 +1944,7 @@ diff --git a/vllm_ascend/worker/v2/attn_utils.py b/vllm_ascend/worker/v2/attn_ut
  
      # Ensure the scale view starts at an address aligned for scale_dtype.
      scale_offset = _align_up(dsa_k_tensor_size, scale_dtype_size)
-@@ -559,7 +563,6 @@
+@@ -559,7 +563,6 @@ def _allocate_sparse_c8_indexer_tensors(
      assert dsa_k_tensor.is_contiguous()
      assert dsa_k_scale_tensor.is_contiguous()
      assert dsa_k_scale_tensor.data_ptr() % scale_dtype_size == 0
@@ -1988,11 +1952,11 @@ diff --git a/vllm_ascend/worker/v2/attn_utils.py b/vllm_ascend/worker/v2/attn_ut
  
      return dsa_k_tensor, dsa_k_scale_tensor
  
-
 diff --git a/vllm_ascend/worker/v2/model_runner.py b/vllm_ascend/worker/v2/model_runner.py
+index c97529c3a..9acc6a7aa 100644
 --- a/vllm_ascend/worker/v2/model_runner.py
 +++ b/vllm_ascend/worker/v2/model_runner.py
-@@ -815,7 +815,9 @@
+@@ -815,7 +815,9 @@ class NPUModelRunner(GPUModelRunner):
          sample_hidden_states = hidden_states[input_batch.logits_indices]
          if num_logits < capacity:
              sample_hidden_states = torch.nn.functional.pad(sample_hidden_states, (0, 0, 0, capacity - num_logits))
@@ -2003,7 +1967,7 @@ diff --git a/vllm_ascend/worker/v2/model_runner.py b/vllm_ascend/worker/v2/model
          logits = logits[:num_logits]
  
          # Dispatch tail mirrors GPUModelRunner.sample; refresh it on main bumps.
-@@ -831,7 +833,12 @@
+@@ -831,7 +833,12 @@ class NPUModelRunner(GPUModelRunner):
  
          if input_batch.num_draft_tokens == 0 or self.rejection_sampler is None:
              assert self.sampler is not None
@@ -2017,9 +1981,9 @@ diff --git a/vllm_ascend/worker/v2/model_runner.py b/vllm_ascend/worker/v2/model
          else:
              # Rejection sampling for spec decoding.
              assert self.rejection_sampler is not None
-
 diff --git a/vllm_ascend/worker/v2/pto_lmhead_output_bind.py b/vllm_ascend/worker/v2/pto_lmhead_output_bind.py
 new file mode 100644
+index 000000000..af4e868c5
 --- /dev/null
 +++ b/vllm_ascend/worker/v2/pto_lmhead_output_bind.py
 @@ -0,0 +1,86 @@
@@ -2109,9 +2073,9 @@ new file mode 100644
 +    except Exception:
 +        prepared = None
 +    return (runner.model.compute_logits if prepared is None else prepared)(hidden)
-
 diff --git a/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py b/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py
 new file mode 100644
+index 000000000..99ec7e05d
 --- /dev/null
 +++ b/vllm_ascend/worker/v2/pto_lmhead_sampler_alias.py
 @@ -0,0 +1,89 @@
@@ -2204,11 +2168,11 @@ new file mode 100644
 +    if normalized is None:
 +        return sampler(logits, input_batch)
 +    return tail(normalized, input_batch)
-
 diff --git a/vllm_ascend/worker/worker.py b/vllm_ascend/worker/worker.py
+index f48321d0a..53d1dabf9 100644
 --- a/vllm_ascend/worker/worker.py
 +++ b/vllm_ascend/worker/worker.py
-@@ -184,6 +184,16 @@
+@@ -184,6 +184,16 @@ class NPUWorker(WorkerBase):
          self.use_v2_model_runner = self.vllm_config.use_v2_model_runner
          self._pp_send_work: list[Handle] = []
  
@@ -2225,7 +2189,7 @@ diff --git a/vllm_ascend/worker/worker.py b/vllm_ascend/worker/worker.py
          ascend_compilation_config = get_ascend_config().ascend_compilation_config
          if ascend_compilation_config.enable_npugraph_ex and ascend_compilation_config.enable_static_kernel:
              # Prevent duplicate triggers, execute the exit logic only once
-@@ -646,6 +656,28 @@
+@@ -646,6 +656,28 @@ class NPUWorker(WorkerBase):
              self.torch_allocated / GiB_bytes,
          )
  
@@ -2254,7 +2218,7 @@ diff --git a/vllm_ascend/worker/worker.py b/vllm_ascend/worker/worker.py
      def execute_model(
          self,
          scheduler_output: "SchedulerOutput",
-@@ -656,8 +688,24 @@
+@@ -656,8 +688,24 @@ class NPUWorker(WorkerBase):
              dp.step()
  
          if self._pp_send_work:
@@ -2281,7 +2245,7 @@ diff --git a/vllm_ascend/worker/worker.py b/vllm_ascend/worker/worker.py
              self._pp_send_work = []
  
          intermediate_tensors = None
-@@ -667,9 +715,23 @@
+@@ -667,9 +715,23 @@ class NPUWorker(WorkerBase):
                  all_gather_group = None
              else:
                  all_gather_group = get_tp_group()
@@ -2308,7 +2272,7 @@ diff --git a/vllm_ascend/worker/worker.py b/vllm_ascend/worker/worker.py
              assert tensor_dict is not None
              intermediate_tensors = AsyncIntermediateTensors(
                  tensor_dict,
-@@ -677,11 +739,52 @@
+@@ -677,11 +739,52 @@ class NPUWorker(WorkerBase):
                  comm_postprocess=comm_postprocess,
              )
  

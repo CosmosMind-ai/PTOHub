@@ -385,18 +385,6 @@
    "config_env": {}
   },
   {
-   "name": "indexer_query_static_quant_pack",
-   "subsystem": "attention",
-   "repo": "vllm-ascend",
-   "mount_class": "on_stack",
-   "patch": "components/attention/indexer_query_static_quant_pack/indexer_query_static_quant_pack.patch",
-   "stack_member": null,
-   "has_bench": true,
-   "e2e_evidence": null,
-   "speedup_vs_cann": 3.37,
-   "config_env": {}
-  },
-  {
    "name": "ingress_dma_burst_isolation",
    "subsystem": "worker",
    "repo": "vllm-ascend",
@@ -2140,6 +2128,17 @@
    "cann_baseline_us": 80.5,
    "speedup_vs_cann": 1.0509,
    "maxdiff": 0.0078125,
+   "machine": "Ascend 910C"
+  },
+  {
+   "name": "indexer_query_static_quant_pack",
+   "subsystem": "attention",
+   "route": "cap",
+   "path": "kernels/attention/indexer_query_static_quant_pack",
+   "pto_us": 6.7,
+   "cann_baseline_us": 22.6,
+   "speedup_vs_cann": 3.3731,
+   "maxdiff": 0.0,
    "machine": "Ascend 910C"
   },
   {
