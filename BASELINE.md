@@ -23,7 +23,7 @@ Or in one step via the CLI: `pto-hub bootstrap --workdir <dir>`.
 ## Runtime environment
 
 - Hardware: Ascend 910C (measured at TP8/EP8)
-- CANN >= 9.1 (`pypto` ships with CANN and is not a public pip package; about 40 components import it on demand)
+- CANN >= 9.1, or `pip install pypto` (public on PyPI); about 40 components import `pypto` on demand
 - torch 2.10.0 + torch-npu 2.10.0.post4 + triton-ascend 3.2.2 (matching the backend repository's requirements)
 - Model: DeepSeek V4.1-Flash W4A8 (the measured weights)
 

@@ -13,7 +13,7 @@ How every number in this library was measured: environment, method, and acceptan
 
 - Method: the PTO kernel and the corresponding CANN eager implementation run at identical input shapes for repeated rounds; the steady-state median latency is recorded
 - Recorded fields (`BENCH.json`): `pto_us`, `cann_baseline_us`, `speedup_vs_cann`, `maxdiff`, machine and date
-- Correctness gate: element-wise comparison against the reference output, `maxdiff < 0.02`, plus functional validation; a component is counted only if it passes. The shipped number is the recorded maxdiff, and every component in this library is below 0.02 regardless of the tolerance setting used while tuning
+- Correctness gate: element-wise comparison against the reference output, `maxdiff < 0.02`, plus functional validation; a component is counted only if it passes. The shipped number is the recorded maxdiff; every component in this library measures below 0.02. Per-component harnesses may apply a stricter tolerance while tuning (for example 0.008); the recorded value is what counts
 - Baseline rule: the reference arm must be the production CANN operator sequence for that stage (real `torch` / `torch_npu` device operators). Simulated or proxy baselines (for example Python loops standing in for host-side logic) are not accepted, and eager-floor timings are not accepted for components whose production path runs under graph capture
 - Note: a component-level speedup measures the kernel in isolation; the end-to-end gain depends on the kernel's share of a step and on integration overhead
 

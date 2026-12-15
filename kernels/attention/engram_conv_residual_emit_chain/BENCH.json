@@ -5,6 +5,6 @@
  "speedup_vs_cann": 1.0613,
  "maxdiff": 4.76837158203125e-07,
  "machine": "Ascend 910C",
- "measured": null,
+ "measured": "2026-12-05",
  "protocol": "docs/measurement.md"
 }
